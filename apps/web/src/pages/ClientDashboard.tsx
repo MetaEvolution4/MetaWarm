@@ -58,6 +58,7 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
   const [groups, setGroups] = useState<any[]>([]);
   const [contacts, setContacts] = useState<any[]>([]);
   const [testSessions, setTestSessions] = useState<any[]>([]);
+  const [liveMessages, setLiveMessages] = useState<any[]>([]);
   const [notifications, setNotifications] = useState<any[]>([]);
   const [showNotifs, setShowNotifs] = useState(false);
   const [billing, setBilling] = useState<any>(null);
@@ -110,9 +111,14 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
       if (tab === 'groups') {
         setGroups(await apiFetch('/groups'));
       } else if (tab === 'activity') {
-        const [c, s] = await Promise.all([apiFetch('/network/contacts'), apiFetch('/network/sessions')]);
+        const [c, s, m] = await Promise.all([
+          apiFetch('/network/contacts'),
+          apiFetch('/network/sessions'),
+          apiFetch('/network/messages'),
+        ]);
         setContacts(c);
         setTestSessions(s);
+        setLiveMessages(m);
       } else if (tab === 'stats') {
         const qs = new URLSearchParams({ preset: reportPreset, ...(reportPhoneId ? { phoneAccountId: reportPhoneId } : {}) });
         setReport(await apiFetch(`/analytics/report?${qs.toString()}`));
@@ -139,9 +145,10 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
     loadCore();
     connectRealtime(() => {
       loadCore();
+      loadTabData();
     });
     return () => disconnectRealtime();
-  }, [loadCore]);
+  }, [loadCore, loadTabData]);
 
   useEffect(() => {
     loadTabData();
@@ -411,29 +418,35 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
         )}
 
         {/* Network Master Control Bar */}
-        <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 p-5 flex flex-wrap items-center justify-between gap-4 shadow-sm">
-          <div>
-            <h2 className="text-base font-bold">
-              {kpi?.networkMasterEnabled ? 'Rede ligada' : 'Rede desligada'}
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-zinc-400">
-              {kpi?.networkMasterEnabled
-                ? 'Participação autorizada ativa na rede compartilhada MetaWarm'
-                : 'Ative a rede para permitir sessões técnicas com seus números conectados'}
-            </p>
-          </div>
-          <button
-            onClick={toggleMasterNetwork}
-            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
-              kpi?.networkMasterEnabled
-                ? 'border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 hover:bg-slate-100'
-                : 'bg-brand-600 hover:bg-brand-700 text-white'
-            }`}
-          >
-            <Power className="h-4 w-4" />
-            {kpi?.networkMasterEnabled ? 'Desligar rede' : 'Ligar rede'}
-          </button>
-        </div>
+        {(() => {
+          const isNetworkActive = Boolean(kpi?.networkMasterEnabled || (kpi?.myActiveInNetwork ?? 0) > 0);
+          return (
+            <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 p-5 flex flex-wrap items-center justify-between gap-4 shadow-sm">
+              <div>
+                <h2 className="text-base font-bold flex items-center gap-2">
+                  <span className={`h-2.5 w-2.5 rounded-full ${isNetworkActive ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`} />
+                  {isNetworkActive ? 'Rede ligada' : 'Rede desligada'}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-zinc-400">
+                  {isNetworkActive
+                    ? 'Participação autorizada ativa continuamente na rede compartilhada MetaWarm'
+                    : 'Ative a rede para permitir sessões técnicas com seus números conectados'}
+                </p>
+              </div>
+              <button
+                onClick={toggleMasterNetwork}
+                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
+                  isNetworkActive
+                    ? 'border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 hover:bg-slate-100'
+                    : 'bg-brand-600 hover:bg-brand-700 text-white'
+                }`}
+              >
+                <Power className="h-4 w-4" />
+                {isNetworkActive ? 'Desligar rede' : 'Ligar rede'}
+              </button>
+            </div>
+          );
+        })()}
 
         {/* KPI Cards Grid (Section 10 + Section 23) */}
         {kpi && (
@@ -913,6 +926,36 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
                   ))}
                   {contacts.length === 0 && <p className="text-slate-400">Nenhum contato registrado ainda.</p>}
                 </div>
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 p-5">
+              <h4 className="font-semibold text-sm mb-3">Mensagens em Tempo Real (Envios e Auto-Respostas IA)</h4>
+              <div className="space-y-2 text-xs max-h-96 overflow-y-auto">
+                {liveMessages.map((m) => (
+                  <div
+                    key={m.id}
+                    className={`p-3 rounded-xl border ${
+                      m.direction === 'OUTBOUND'
+                        ? 'bg-brand-50/40 dark:bg-brand-950/20 border-brand-200/70 dark:border-brand-900'
+                        : 'bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-200/70 dark:border-emerald-900'
+                    }`}
+                  >
+                    <div className="flex flex-wrap justify-between gap-2 text-[11px] text-slate-500 mb-1">
+                      <span className="font-semibold text-slate-700 dark:text-zinc-200">
+                        {m.direction === 'OUTBOUND' ? '↗ Enviada' : '↙ Recebida'} · {m.accountName} ({m.phoneE164})
+                      </span>
+                      <span>
+                        Entrega: <strong>{m.deliveryStatus}</strong> · Auto-Resposta: <strong>{m.replyStatus}</strong> ·{' '}
+                        {new Date(m.createdAt).toLocaleTimeString('pt-BR')}
+                      </span>
+                    </div>
+                    <div className="text-slate-800 dark:text-zinc-100">{m.body}</div>
+                  </div>
+                ))}
+                {liveMessages.length === 0 && (
+                  <p className="text-slate-400">Nenhuma mensagem registrada ainda.</p>
+                )}
               </div>
             </div>
           </div>

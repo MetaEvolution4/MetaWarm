@@ -28,6 +28,12 @@ export class NetworkController {
   }
 
   @ApiBearerAuth()
+  @Get('messages')
+  recentMessages(@CurrentUser() user: AuthUser) {
+    return this.service.listRecentMessagesForTenant(user.tenantId!);
+  }
+
+  @ApiBearerAuth()
   @Get('scenarios')
   scenarios() {
     return this.service.listScenarios();

@@ -495,6 +495,12 @@ export class PhonesService {
       .where(eq(phoneAccounts.id, phone.id))
       .returning();
 
+    // Keep tenant master network indicator synced when a chip joins the network
+    await this.database.db
+      .update(tenants)
+      .set({ networkMasterEnabled: true, updatedAt: now })
+      .where(eq(tenants.id, tenantId));
+
     await this.database.db
       .update(networkParticipants)
       .set({ isEligible: true, isActiveInNetwork: true, joinedAt: now, lastActivityAt: now })

@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
+import { Cron } from '@nestjs/schedule';
 import { Queue } from 'bullmq';
 import * as crypto from 'crypto';
 import {
@@ -84,6 +85,78 @@ export class NetworkService {
       .where(eq(testSessions.initiatorTenantId, tenantId))
       .orderBy(desc(testSessions.startedAt))
       .limit(50);
+  }
+
+  async listRecentMessagesForTenant(tenantId: string, limit = 40) {
+    return this.database.db
+      .select({
+        id: messages.id,
+        direction: messages.direction,
+        body: messages.body,
+        deliveryStatus: messages.deliveryStatus,
+        replyStatus: messages.replyStatus,
+        isAutomatedTest: messages.isAutomatedTest,
+        createdAt: messages.createdAt,
+        accountName: phoneAccounts.accountName,
+        phoneE164: phoneAccounts.phoneE164,
+      })
+      .from(messages)
+      .innerJoin(phoneAccounts, eq(messages.phoneAccountId, phoneAccounts.id))
+      .where(eq(messages.tenantId, tenantId))
+      .orderBy(desc(messages.createdAt))
+      .limit(limit);
+  }
+
+  /**
+   * Continuous Shared Network Engine (Section 6):
+   * Runs every 30s while eligible participants are active in the network,
+   * independently of whether any user has the dashboard open.
+   */
+  @Cron('*/30 * * * * *')
+  async runContinuousNetworkTick() {
+    if (process.env.NODE_ENV === 'test') return;
+    const lockOk = await this.redis.acquireLock('network:continuous-tick', 25);
+    if (!lockOk) return;
+
+    try {
+      const eligiblePhones = await this.database.db
+        .select()
+        .from(phoneAccounts)
+        .where(
+          and(
+            eq(phoneAccounts.connectionStatus, ConnectionStatus.CONNECTED),
+            eq(phoneAccounts.networkStatus, NetworkStatus.PARTICIPATING),
+            ne(phoneAccounts.financialStatus, FinancialStatus.SUSPENDED),
+          ),
+        )
+        .limit(20);
+
+      if (eligiblePhones.length < 2) return;
+
+      const shuffled = [...eligiblePhones].sort(() => Math.random() - 0.5);
+      const initiator = shuffled[0];
+      const responder = shuffled.find((p) => p.id !== initiator.id);
+      if (!responder) return;
+
+      const scenarios = [
+        ScenarioType.GREETING,
+        ScenarioType.COMMERCIAL_SUPPORT,
+        ScenarioType.QA,
+        ScenarioType.PRODUCT_INFO,
+        ScenarioType.SERVICE_CONFIRMATION,
+        ScenarioType.DELIVERY_TEST,
+      ];
+      const scenarioType = scenarios[Math.floor(Math.random() * scenarios.length)];
+
+      await this.startAuthorizedTestSession({
+        tenantId: initiator.tenantId,
+        initiatorPhoneId: initiator.id,
+        responderPhoneId: responder.id,
+        scenarioType,
+      });
+    } catch (err) {
+      this.logger.warn(`Continuous network tick skipped: ${(err as Error).message}`);
+    }
   }
 
   async listScenarios() {
