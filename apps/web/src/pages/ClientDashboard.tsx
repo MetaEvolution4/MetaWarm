@@ -937,12 +937,38 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
         {/* TAB 3: ACTIVITY & TEST ENGINE */}
         {tab === 'activity' && (
           <div className="space-y-4">
+            {/* Continuous Random Conversation Status Banner */}
+            <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-brand-200 dark:border-brand-800 p-5 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h3 className="font-bold text-sm flex items-center gap-2">
+                  <span className={`h-2.5 w-2.5 rounded-full ${(kpi?.myActiveInNetwork ?? 0) >= 2 ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
+                  Conversação Automática Aleatória entre Todos os Chips Plugados
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-zinc-400 mt-1">
+                  {(kpi?.myActiveInNetwork ?? 0) >= 2
+                    ? `Ativo continuamente: todos os ${kpi?.onlineInNetwork ?? 0} chips participantes da rede conversam entre si de forma aleatória (ida e volta com auto-resposta IA) até você clicar em "Desligar rede".`
+                    : 'Conecte e ative pelo menos 2 chips na rede (aba Chips) para que eles conversem entre si automaticamente.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={toggleMasterNetwork}
+                className={`rounded-xl px-4 py-2 text-xs font-semibold ${
+                  (kpi?.myActiveInNetwork ?? 0) > 0
+                    ? 'border border-red-200 text-red-600 hover:bg-red-50 dark:border-red-900 dark:hover:bg-red-950/30'
+                    : 'bg-brand-600 hover:bg-brand-700 text-white'
+                }`}
+              >
+                {(kpi?.myActiveInNetwork ?? 0) > 0 ? 'Parar Conversas (Desligar Rede)' : 'Iniciar Conversas (Ligar Rede)'}
+              </button>
+            </div>
+
             <form
               onSubmit={handleStartTest}
               className="rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 p-5 space-y-3"
             >
               <h3 className="font-semibold text-sm flex items-center gap-2">
-                <Play className="h-4 w-4 text-brand-600" /> Iniciar Sessão de Teste Autorizada (Motor de Conversações)
+                <Play className="h-4 w-4 text-brand-600" /> Disparar Sessão Manual Agora (Opcional)
               </h3>
               <div className="grid md:grid-cols-3 gap-3">
                 <select

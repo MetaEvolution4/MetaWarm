@@ -29,6 +29,7 @@ interface BaileysSessionEntry {
   phoneAccountId: string;
   tenantId: string;
   phoneE164: string;
+  lidDigits: string | null;
   socket: any | null;
   qrCodeDataUrl: string | null;
   connected: boolean;
@@ -149,6 +150,7 @@ export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleInit,
       phoneAccountId,
       tenantId,
       phoneE164,
+      lidDigits: null,
       socket: null,
       qrCodeDataUrl: null,
       connected: false,
@@ -239,8 +241,12 @@ export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleInit,
         if (connection === 'open') {
           entry.connected = true;
           entry.qrCodeDataUrl = null;
+          const rawLid: string | undefined = sock.user?.lid;
+          entry.lidDigits = rawLid ? rawLid.split('@')[0].split(':')[0].replace(/\D/g, '') : null;
           const now = new Date();
-          this.logger.log(`Baileys v7 connected for phoneAccountId=${entry.phoneAccountId}`);
+          this.logger.log(
+            `Baileys v7 connected for phoneAccountId=${entry.phoneAccountId} (lid=${entry.lidDigits ?? 'none'})`,
+          );
 
           await this.database.db
             .update(phoneAccounts)
@@ -333,26 +339,60 @@ export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleInit,
           const altJid = msg.key.remoteJidAlt || '';
           if (!rawJid || rawJid.endsWith('@g.us') || rawJid === 'status@broadcast') continue;
 
+          // Unwrap ephemeral / viewOnce containers if present
+          const innerMsg =
+            msg.message?.ephemeralMessage?.message ||
+            msg.message?.viewOnceMessage?.message ||
+            msg.message?.viewOnceMessageV2?.message ||
+            msg.message;
+
           const body =
-            msg.message?.conversation ||
-            msg.message?.extendedTextMessage?.text ||
-            msg.message?.imageMessage?.caption ||
+            innerMsg?.conversation ||
+            innerMsg?.extendedTextMessage?.text ||
+            innerMsg?.imageMessage?.caption ||
             '';
           if (!body) continue;
 
-          // Prefer phone-number JID (@s.whatsapp.net) when Baileys v7 uses @lid
-          const pnJid = rawJid.endsWith('@s.whatsapp.net')
-            ? rawJid
-            : altJid.endsWith('@s.whatsapp.net')
-              ? altJid
-              : rawJid;
-          const senderDigits = pnJid.split('@')[0].split(':')[0].replace(/\D/g, '');
-          if (!senderDigits) continue;
+          // Resolve sender E.164: handle both @s.whatsapp.net and @lid (using our known session LIDs)
+          let senderE164 = '';
+          if (rawJid.endsWith('@s.whatsapp.net')) {
+            const d = rawJid.split('@')[0].split(':')[0].replace(/\D/g, '');
+            if (d) senderE164 = `+${d}`;
+          } else if (altJid.endsWith('@s.whatsapp.net')) {
+            const d = altJid.split('@')[0].split(':')[0].replace(/\D/g, '');
+            if (d) senderE164 = `+${d}`;
+          } else if (rawJid.endsWith('@lid')) {
+            const lidDigits = rawJid.split('@')[0].split(':')[0].replace(/\D/g, '');
+            // 1. Check our active Baileys sessions by known LID
+            for (const s of this.sessions.values()) {
+              if (s.lidDigits && s.lidDigits === lidDigits) {
+                senderE164 = s.phoneE164;
+                break;
+              }
+            }
+            // 2. Fallback to Baileys v7 lidMapping if available
+            if (!senderE164 && sock.signalRepository?.lidMapping?.getPNForLID) {
+              try {
+                const pn = await sock.signalRepository.lidMapping.getPNForLID(rawJid);
+                if (pn) {
+                  const d = String(pn).split('@')[0].split(':')[0].replace(/\D/g, '');
+                  if (d) senderE164 = `+${d}`;
+                }
+              } catch {
+                // ignore
+              }
+            }
+            if (!senderE164 && lidDigits) {
+              senderE164 = `+${lidDigits}`;
+            }
+          }
+
+          if (!senderE164) continue;
 
           try {
             await this.inboundHandler({
               recipientPhoneId: entry.phoneAccountId,
-              senderPhoneE164: `+${senderDigits}`,
+              senderPhoneE164: senderE164,
               providerMessageId: msg.key.id || `byl_${Date.now()}`,
               body,
             });
