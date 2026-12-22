@@ -243,9 +243,14 @@ export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleInit,
           entry.qrCodeDataUrl = null;
           const rawLid: string | undefined = sock.user?.lid;
           entry.lidDigits = rawLid ? rawLid.split('@')[0].split(':')[0].replace(/\D/g, '') : null;
+          const rawMeId: string | undefined = sock.user?.id;
+          const realDigits = rawMeId ? rawMeId.split('@')[0].split(':')[0].replace(/\D/g, '') : null;
+          if (realDigits) {
+            entry.phoneE164 = `+${realDigits}`;
+          }
           const now = new Date();
           this.logger.log(
-            `Baileys v7 connected for phoneAccountId=${entry.phoneAccountId} (lid=${entry.lidDigits ?? 'none'})`,
+            `Baileys v7 connected for phoneAccountId=${entry.phoneAccountId} (realPhone=${entry.phoneE164}, lid=${entry.lidDigits ?? 'none'})`,
           );
 
           await this.database.db
