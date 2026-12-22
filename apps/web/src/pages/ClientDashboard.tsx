@@ -72,7 +72,13 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
 
   // Modals & forms
   const [showAddPhone, setShowAddPhone] = useState(false);
-  const [newPhone, setNewPhone] = useState({ phoneE164: '', accountName: '', providerType: 'SANDBOX' });
+  const [newPhone, setNewPhone] = useState({
+    phoneE164: '',
+    accountName: '',
+    providerType: 'SANDBOX',
+    providerPhoneNumberId: '',
+    providerAccessToken: '',
+  });
   const [selectedActivity, setSelectedActivity] = useState<{ phone: any; data: any } | null>(null);
   const [newGroup, setNewGroup] = useState({ name: '', description: '' });
   const [joinConsent, setJoinConsent] = useState(true);
@@ -180,10 +186,26 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
     try {
       await apiFetch('/phones', {
         method: 'POST',
-        body: JSON.stringify(newPhone),
+        body: JSON.stringify({
+          phoneE164: newPhone.phoneE164,
+          accountName: newPhone.accountName,
+          providerType: newPhone.providerType,
+          ...(newPhone.providerType === 'META_CLOUD' && newPhone.providerPhoneNumberId
+            ? { providerPhoneNumberId: newPhone.providerPhoneNumberId }
+            : {}),
+          ...(newPhone.providerType === 'META_CLOUD' && newPhone.providerAccessToken
+            ? { providerAccessToken: newPhone.providerAccessToken }
+            : {}),
+        }),
       });
       setShowAddPhone(false);
-      setNewPhone({ phoneE164: '', accountName: '', providerType: 'SANDBOX' });
+      setNewPhone({
+        phoneE164: '',
+        accountName: '',
+        providerType: 'SANDBOX',
+        providerPhoneNumberId: '',
+        providerAccessToken: '',
+      });
       notifyUser('Número cadastrado com sucesso!');
       loadCore();
     } catch (err) {
@@ -514,7 +536,7 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
             { id: 'activity', label: 'Atividade', icon: Activity },
             { id: 'stats', label: 'Estatísticas', icon: BarChart3 },
             { id: 'billing', label: 'Financeiro', icon: CreditCard },
-            { id: 'howto', label: 'Como funciona', icon: HelpCircle },
+            { id: 'howto', label: 'Ajuda', icon: HelpCircle },
             { id: 'settings', label: 'Configurações', icon: Settings },
           ].map((item) => {
             const Icon = item.icon;
@@ -581,6 +603,25 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
                     <option value="META_CLOUD">Meta WhatsApp Cloud API</option>
                   </select>
                 </div>
+                {newPhone.providerType === 'META_CLOUD' && (
+                  <div className="grid md:grid-cols-2 gap-3 pt-1">
+                    <input
+                      required
+                      placeholder="Phone Number ID (Meta for Developers)"
+                      value={newPhone.providerPhoneNumberId}
+                      onChange={(e) => setNewPhone({ ...newPhone, providerPhoneNumberId: e.target.value })}
+                      className="rounded-xl border border-brand-200 dark:border-brand-800 bg-white dark:bg-zinc-950 px-3 py-2 text-sm"
+                    />
+                    <input
+                      type="password"
+                      required
+                      placeholder="Access Token permanente ou temporário da Meta"
+                      value={newPhone.providerAccessToken}
+                      onChange={(e) => setNewPhone({ ...newPhone, providerAccessToken: e.target.value })}
+                      className="rounded-xl border border-brand-200 dark:border-brand-800 bg-white dark:bg-zinc-950 px-3 py-2 text-sm"
+                    />
+                  </div>
+                )}
                 <div className="flex justify-end gap-2">
                   <button
                     type="button"
@@ -1160,27 +1201,121 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
           </div>
         )}
 
-        {/* TAB 6: HOW IT WORKS */}
+        {/* TAB 6: HELP & HOW IT WORKS */}
         {tab === 'howto' && (
-          <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 p-6 space-y-4 text-sm">
-            <h3 className="text-base font-bold">Como funciona o MetaWarm</h3>
-            <ul className="list-disc pl-5 space-y-2 text-slate-600 dark:text-zinc-300">
-              <li>
-                <strong>Conexão WhatsApp vs. Participação na Rede:</strong> Um número pode estar conectado ao provedor autorizado sem participar da rede compartilhada. Você controla ambos os estados de forma independente.
-              </li>
-              <li>
-                <strong>Consentimento Obrigatório:</strong> A participação na rede compartilhada e a associação a grupos (até 3 por número, quando suportado pelo provedor) exigem consentimento auditável.
-              </li>
-              <li>
-                <strong>Identificadores Internos (me_*):</strong> Participantes da rede recebem aliases persistentes com prefixo <code>me_</code> para rastreamento técnico sem falsificar identidades reais.
-              </li>
-              <li>
-                <strong>Auto-Resposta Obrigatória em Testes:</strong> Todas as mensagens recebidas dentro de sessões de testes autorizadas são respondidas automaticamente por IA contextual com proteção anti-loop e sem duplicidade. Mensagens particulares externas nunca recebem auto-resposta.
-              </li>
-              <li>
-                <strong>Saúde Operacional (0–100):</strong> Calculada apenas com métricas verificáveis (disponibilidade, entrega, desconexões, erros e restrições do provedor). Não representa probabilidade de banimento.
-              </li>
-            </ul>
+          <div className="space-y-4 text-sm">
+            {/* Step-by-step Meta Cloud API Configuration Guide */}
+            <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-brand-200 dark:border-brand-800 p-6 space-y-5 shadow-sm">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <span className="inline-block rounded-full bg-brand-50 dark:bg-brand-950/60 text-brand-700 dark:text-brand-300 px-3 py-0.5 text-xs font-semibold mb-2">
+                    Guia de Configuração Oficial
+                  </span>
+                  <h3 className="text-base font-bold">
+                    Como enviar mensagens reais para o WhatsApp (Meta Cloud API)
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-zinc-400 mt-1">
+                    Números cadastrados em modo <strong>Sandbox Oficial de Testes</strong> trocam mensagens apenas no ambiente isolado do MetaWarm (não chegam ao celular). Para entregas reais no WhatsApp, siga os passos abaixo:
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab('chips');
+                    setShowAddPhone(true);
+                    setNewPhone((prev) => ({ ...prev, providerType: 'META_CLOUD' }));
+                  }}
+                  className="rounded-xl bg-brand-600 hover:bg-brand-700 text-white px-4 py-2 text-xs font-semibold"
+                >
+                  Cadastrar Número Cloud API
+                </button>
+              </div>
+
+              <div className="grid md:grid-cols-3 gap-4">
+                <div className="rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 space-y-2">
+                  <div className="text-xs font-bold text-brand-600">PASSO 1 — Meta for Developers</div>
+                  <p className="text-xs text-slate-600 dark:text-zinc-300 leading-relaxed">
+                    Acesse{' '}
+                    <a
+                      href="https://developers.facebook.com"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-brand-600 underline font-medium"
+                    >
+                      developers.facebook.com
+                    </a>
+                    , abra seu App e vá em <strong>WhatsApp → Configuração da API</strong>.
+                  </p>
+                  <ul className="list-disc pl-4 text-xs text-slate-500 dark:text-zinc-400 space-y-1">
+                    <li>Copie o <strong>Phone Number ID</strong>.</li>
+                    <li>Gere/copie o <strong>Access Token</strong> (permanente via Usuário do Sistema para produção).</li>
+                    <li>Em modo de teste da Meta, cadastre o número do seu celular na lista de <strong>destinatários permitidos</strong>.</li>
+                  </ul>
+                </div>
+
+                <div className="rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 space-y-2">
+                  <div className="text-xs font-bold text-brand-600">PASSO 2 — Cadastrar no MetaWarm</div>
+                  <p className="text-xs text-slate-600 dark:text-zinc-300 leading-relaxed">
+                    Vá na aba <strong>Chips → Cadastrar Número</strong> e selecione o provedor{' '}
+                    <strong>Meta WhatsApp Cloud API</strong>.
+                  </p>
+                  <ul className="list-disc pl-4 text-xs text-slate-500 dark:text-zinc-400 space-y-1">
+                    <li>Informe o número no formato E.164 (ex.: <code>+5511999990000</code>).</li>
+                    <li>Preencha o <strong>Phone Number ID</strong> e o <strong>Access Token</strong> (salvos com criptografia AES-256-GCM).</li>
+                    <li>Clique em <strong>Conectar</strong> para validar as credenciais direto na Graph API da Meta.</li>
+                  </ul>
+                </div>
+
+                <div className="rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 p-4 space-y-2">
+                  <div className="text-xs font-bold text-brand-600">PASSO 3 — Configurar Webhook</div>
+                  <p className="text-xs text-slate-600 dark:text-zinc-300 leading-relaxed">
+                    No painel da Meta (<strong>WhatsApp → Configuração → Webhook</strong>), informe a URL HTTPS do seu servidor MetaWarm:
+                  </p>
+                  <div className="rounded-lg bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 p-2 font-mono text-[11px] break-all">
+                    {window.location.origin}/api/network/webhooks/whatsapp
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(`${window.location.origin}/api/network/webhooks/whatsapp`);
+                      notifyUser('URL do webhook copiada!');
+                    }}
+                    className="text-xs text-brand-600 hover:underline font-medium"
+                  >
+                    Copiar URL do Webhook
+                  </button>
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                    Use o mesmo token definido em <code>META_WHATSAPP_VERIFY_TOKEN</code> no <code>.env</code> e assine o campo <code>messages</code>.
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 p-3.5 text-xs text-amber-800 dark:text-amber-300">
+                <strong>Importante sobre números na Cloud API oficial:</strong> o número configurado como <strong>remetente</strong> na Meta Cloud API opera via API oficial (não fica simultaneamente no aplicativo pessoal comum do celular, salvo com o recurso oficial de Coexistence da Meta). Já o número <strong>destinatário</strong> recebe as mensagens normalmente no WhatsApp do celular.
+              </div>
+            </div>
+
+            {/* Platform Operating Rules */}
+            <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 p-6 space-y-4">
+              <h3 className="text-base font-bold">Como funciona a plataforma MetaWarm</h3>
+              <ul className="list-disc pl-5 space-y-2 text-slate-600 dark:text-zinc-300">
+                <li>
+                  <strong>Conexão WhatsApp vs. Participação na Rede:</strong> Um número pode estar conectado ao provedor autorizado sem participar da rede compartilhada. Você controla ambos os estados de forma independente.
+                </li>
+                <li>
+                  <strong>Consentimento Obrigatório:</strong> A participação na rede compartilhada e a associação a grupos (até 3 por número, quando suportado pelo provedor) exigem consentimento auditável.
+                </li>
+                <li>
+                  <strong>Identificadores Internos (me_*):</strong> Participantes da rede recebem aliases persistentes com prefixo <code>me_</code> para rastreamento técnico sem falsificar identidades reais.
+                </li>
+                <li>
+                  <strong>Auto-Resposta Obrigatória em Testes:</strong> Todas as mensagens recebidas dentro de sessões de testes autorizadas são respondidas automaticamente por IA contextual com proteção anti-loop e sem duplicidade. Mensagens particulares externas nunca recebem auto-resposta.
+                </li>
+                <li>
+                  <strong>Saúde Operacional (0–100):</strong> Calculada apenas com métricas verificáveis (disponibilidade, entrega, desconexões, erros e restrições do provedor). Não representa probabilidade de banimento.
+                </li>
+              </ul>
+            </div>
           </div>
         )}
 
