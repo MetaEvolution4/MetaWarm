@@ -16,6 +16,7 @@ import {
   and,
   ne,
   desc,
+  inArray,
   sql,
 } from '@metawarm/database';
 import {
@@ -49,11 +50,19 @@ export class NetworkService {
     @InjectQueue(QUEUES.AUTO_REPLY) private readonly autoReplyQueue: Queue,
   ) {
     this.baileysProvider.registerInboundHandler(async (payload) => {
-      // Check if sender belongs to an active authorized test session
+      // Match exact E.164 or Brazilian 8/9-digit equivalent
+      const digits = payload.senderPhoneE164.replace(/\D/g, '');
+      const phoneVariants = [`+${digits}`];
+      if (digits.startsWith('55') && digits.length === 12) {
+        phoneVariants.push(`+${digits.slice(0, 4)}9${digits.slice(4)}`);
+      } else if (digits.startsWith('55') && digits.length === 13 && digits[4] === '9') {
+        phoneVariants.push(`+${digits.slice(0, 4)}${digits.slice(5)}`);
+      }
+
       const [senderPhone] = await this.database.db
         .select()
         .from(phoneAccounts)
-        .where(eq(phoneAccounts.phoneE164, payload.senderPhoneE164))
+        .where(inArray(phoneAccounts.phoneE164, phoneVariants))
         .limit(1);
 
       let activeSessionId: string | null = null;
@@ -170,7 +179,12 @@ export class NetworkService {
 
       if (eligiblePhones.length < 2) return;
 
-      const shuffled = [...eligiblePhones].sort(() => Math.random() - 0.5);
+      const realPhones = eligiblePhones.filter((p) => p.providerType !== 'SANDBOX');
+      const sandboxPhones = eligiblePhones.filter((p) => p.providerType === 'SANDBOX');
+      const pool = realPhones.length >= 2 ? realPhones : sandboxPhones;
+      if (pool.length < 2) return;
+
+      const shuffled = [...pool].sort(() => Math.random() - 0.5);
       const initiator = shuffled[0];
       const responder = shuffled.find((p) => p.id !== initiator.id);
       if (!responder) return;
@@ -265,6 +279,7 @@ export class NetworkService {
         .limit(1);
       responder = found;
     } else {
+      const isSandbox = initiator.providerType === 'SANDBOX';
       const candidates = await this.database.db
         .select()
         .from(phoneAccounts)
@@ -274,6 +289,9 @@ export class NetworkService {
             eq(phoneAccounts.connectionStatus, ConnectionStatus.CONNECTED),
             eq(phoneAccounts.networkStatus, NetworkStatus.PARTICIPATING),
             ne(phoneAccounts.financialStatus, FinancialStatus.SUSPENDED),
+            isSandbox
+              ? eq(phoneAccounts.providerType, 'SANDBOX')
+              : ne(phoneAccounts.providerType, 'SANDBOX'),
           ),
         )
         .limit(10);

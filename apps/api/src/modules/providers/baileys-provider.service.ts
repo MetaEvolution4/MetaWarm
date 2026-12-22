@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as QRCode from 'qrcode';
@@ -14,6 +14,7 @@ import {
   networkParticipants,
   connectionSessions,
   eq,
+  and,
 } from '@metawarm/database';
 import { ConnectionStatus, NetworkStatus, ProviderType } from '@metawarm/shared';
 import { DatabaseService } from '../../common/database.service';
@@ -37,7 +38,7 @@ interface BaileysSessionEntry {
 }
 
 @Injectable()
-export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleDestroy {
+export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleInit, OnModuleDestroy {
   readonly type = ProviderType.BAILEYS;
   readonly capabilities: ProviderCapabilities = {
     supportsGroups: true,
@@ -65,6 +66,34 @@ export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleDestr
   ) {
     if (!fs.existsSync(this.sessionsRoot)) {
       fs.mkdirSync(this.sessionsRoot, { recursive: true });
+    }
+  }
+
+  async onModuleInit() {
+    if (process.env.NODE_ENV === 'test') return;
+    try {
+      const savedBaileys = await this.database.db
+        .select()
+        .from(phoneAccounts)
+        .where(
+          and(
+            eq(phoneAccounts.providerType, ProviderType.BAILEYS),
+            eq(phoneAccounts.connectionStatus, ConnectionStatus.CONNECTED),
+          ),
+        );
+
+      for (const phone of savedBaileys) {
+        const authDir = path.join(this.sessionsRoot, phone.id);
+        if (fs.existsSync(path.join(authDir, 'creds.json'))) {
+          this.logger.log(`Auto-restoring Baileys session for ${phone.accountName} (${phone.phoneE164})`);
+          this.connect(phone.phoneE164, undefined, {
+            phoneAccountId: phone.id,
+            tenantId: phone.tenantId,
+          }).catch((err) => this.logger.warn(`Auto-restore failed for ${phone.id}: ${(err as Error).message}`));
+        }
+      }
+    } catch (err) {
+      this.logger.warn(`Baileys startup restore skipped: ${(err as Error).message}`);
     }
   }
 
@@ -355,10 +384,29 @@ export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleDestr
     }
 
     const toDigits = input.toPhoneE164.replace(/\D/g, '');
-    const jid = `${toDigits}@s.whatsapp.net`;
+    const candidates = [toDigits];
+    // Brazilian mobile numbers: WhatsApp may register with or without the 9th digit
+    if (toDigits.startsWith('55') && toDigits.length === 13 && toDigits[4] === '9') {
+      candidates.push(toDigits.slice(0, 4) + toDigits.slice(5));
+    } else if (toDigits.startsWith('55') && toDigits.length === 12) {
+      candidates.push(toDigits.slice(0, 4) + '9' + toDigits.slice(4));
+    }
+
+    let targetJid = `${toDigits}@s.whatsapp.net`;
+    try {
+      for (const candidate of candidates) {
+        const results = await entry.socket.onWhatsApp(candidate);
+        if (results && results.length > 0 && results[0].exists && results[0].jid) {
+          targetJid = results[0].jid;
+          break;
+        }
+      }
+    } catch (err) {
+      this.logger.warn(`onWhatsApp lookup fallback for ${toDigits}: ${(err as Error).message}`);
+    }
 
     try {
-      const sent = await entry.socket.sendMessage(jid, { text: input.body });
+      const sent = await entry.socket.sendMessage(targetJid, { text: input.body });
       return {
         success: true,
         providerMessageId: sent?.key?.id || `byl_sent_${Date.now()}`,
@@ -366,7 +414,7 @@ export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleDestr
     } catch (err) {
       return {
         success: false,
-        error: `Falha ao enviar via Baileys: ${(err as Error).message}`,
+        error: `Falha ao enviar via Baileys (${targetJid}): ${(err as Error).message}`,
       };
     }
   }
