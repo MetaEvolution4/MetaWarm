@@ -429,14 +429,18 @@ export class NetworkService {
 
     this.realtime.emitToTenant(params.fromPhone.tenantId, 'message:new', outbound);
 
-    // If delivered in Sandbox mode, deliver inbound to responder and enqueue mandatory auto-reply
-    if (result.success && provider.capabilities.isSandbox) {
+    // If delivered to another managed participant (Sandbox or Baileys), record inbound and enqueue mandatory auto-reply
+    // (Deduplicated by `in_<recipient>_<providerMsgId>` if Baileys messages.upsert also fires)
+    if (
+      result.success &&
+      (provider.capabilities.isSandbox || params.toPhone.providerType === 'BAILEYS')
+    ) {
       await this.ingestInboundMessage({
         recipientPhoneId: params.toPhone.id,
         senderPhoneId: params.fromPhone.id,
         senderPhoneE164: params.fromPhone.phoneE164,
         testSessionId: params.sessionId,
-        providerMessageId: `in_${providerMsgId}`,
+        providerMessageId: `in_${params.toPhone.id.slice(0, 8)}_${providerMsgId}`,
         body: params.body,
         contentType: params.contentType || 'TEXT',
         isExternalPrivate: false,
@@ -523,11 +527,13 @@ export class NetworkService {
 
     if (isEligibleForAutoReply) {
       const limits = await this.getOperationalLimits();
+      const naturalDelayMs = recipient.providerType === 'SANDBOX' ? 0 : 4000;
       await this.autoReplyQueue.add(
         'reply-test-message',
         { inboundMessageId: inbound.id },
         {
           jobId: `reply_${inbound.id}`, // Guarantees no duplicate jobs for the same message
+          delay: naturalDelayMs,
           attempts: limits.autoReplyMaxRetries,
           backoff: { type: 'exponential', delay: 2000 },
           removeOnComplete: 500,
