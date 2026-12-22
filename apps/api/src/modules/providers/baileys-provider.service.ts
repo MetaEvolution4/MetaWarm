@@ -3,12 +3,6 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as QRCode from 'qrcode';
 import pino from 'pino';
-import makeWASocket, {
-  DisconnectReason,
-  WASocket,
-  fetchLatestBaileysVersion,
-  useMultiFileAuthState,
-} from '@whiskeysockets/baileys';
 import {
   phoneAccounts,
   networkParticipants,
@@ -27,11 +21,15 @@ import {
   ProviderSendMessageResult,
 } from './whatsapp-provider.interface';
 
+// Native ESM dynamic import helper (prevents TypeScript CJS downleveling to require())
+const loadBaileys = (): Promise<any> =>
+  new Function('return import("@whiskeysockets/baileys")')() as Promise<any>;
+
 interface BaileysSessionEntry {
   phoneAccountId: string;
   tenantId: string;
   phoneE164: string;
-  socket: WASocket | null;
+  socket: any | null;
   qrCodeDataUrl: string | null;
   connected: boolean;
   manualDisconnect: boolean;
@@ -89,7 +87,9 @@ export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleInit,
           this.connect(phone.phoneE164, undefined, {
             phoneAccountId: phone.id,
             tenantId: phone.tenantId,
-          }).catch((err) => this.logger.warn(`Auto-restore failed for ${phone.id}: ${(err as Error).message}`));
+          }).catch((err) =>
+            this.logger.warn(`Auto-restore failed for ${phone.id}: ${(err as Error).message}`),
+          );
         }
       }
     } catch (err) {
@@ -131,7 +131,6 @@ export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleInit,
       return { connected: true, sessionToken: `baileys_active_${phoneAccountId}` };
     }
 
-    // Close any stale socket before creating a new one
     if (existing?.socket) {
       try {
         existing.manualDisconnect = true;
@@ -158,8 +157,7 @@ export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleInit,
     this.sessions.set(phoneAccountId, entry);
 
     try {
-      const qrOrOpenResult = await this.startSocket(entry, authDir);
-      return qrOrOpenResult;
+      return await this.startSocket(entry, authDir);
     } catch (err) {
       this.logger.error(`Baileys connect error (${phoneAccountId}): ${(err as Error).message}`);
       return {
@@ -173,13 +171,17 @@ export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleInit,
     entry: BaileysSessionEntry,
     authDir: string,
   ): Promise<ProviderConnectionResult> {
+    const baileys = await loadBaileys();
+    const makeWASocket = baileys.default || baileys.makeWASocket;
+    const { DisconnectReason, fetchLatestBaileysVersion, useMultiFileAuthState, Browsers } = baileys;
+
     const { state, saveCreds } = await useMultiFileAuthState(authDir);
     let version: [number, number, number] | undefined;
     try {
       const latest = await fetchLatestBaileysVersion();
       version = latest.version;
     } catch {
-      // Use Baileys bundled default version if offline
+      // fallback to bundled version
     }
 
     const sock = makeWASocket({
@@ -187,7 +189,7 @@ export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleInit,
       auth: state,
       printQRInTerminal: false,
       logger: pino({ level: 'silent' }) as any,
-      browser: ['MetaWarm', 'Chrome', '1.0.0'],
+      browser: Browsers?.ubuntu ? Browsers.ubuntu('Chrome') : ['MetaWarm', 'Chrome', '1.0.0'],
       syncFullHistory: false,
     });
 
@@ -212,7 +214,7 @@ export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleInit,
         });
       }, 12000);
 
-      sock.ev.on('connection.update', async (update) => {
+      sock.ev.on('connection.update', async (update: any) => {
         const { connection, lastDisconnect, qr } = update;
 
         if (qr) {
@@ -238,7 +240,7 @@ export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleInit,
           entry.connected = true;
           entry.qrCodeDataUrl = null;
           const now = new Date();
-          this.logger.log(`Baileys connected for phoneAccountId=${entry.phoneAccountId}`);
+          this.logger.log(`Baileys v7 connected for phoneAccountId=${entry.phoneAccountId}`);
 
           await this.database.db
             .update(phoneAccounts)
@@ -278,7 +280,6 @@ export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleInit,
           const isLoggedOut = statusCode === DisconnectReason.loggedOut;
 
           if (isLoggedOut) {
-            // Clear stale credentials on explicit logout
             try {
               fs.rmSync(authDir, { recursive: true, force: true });
             } catch {
@@ -324,12 +325,13 @@ export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleInit,
         }
       });
 
-      sock.ev.on('messages.upsert', async (event) => {
+      sock.ev.on('messages.upsert', async (event: any) => {
         if (event.type !== 'notify' || !this.inboundHandler) return;
         for (const msg of event.messages) {
           if (msg.key.fromMe) continue;
-          const remoteJid = msg.key.remoteJid || '';
-          if (!remoteJid || remoteJid.endsWith('@g.us') || remoteJid === 'status@broadcast') continue;
+          const rawJid = msg.key.remoteJid || '';
+          const altJid = msg.key.remoteJidAlt || '';
+          if (!rawJid || rawJid.endsWith('@g.us') || rawJid === 'status@broadcast') continue;
 
           const body =
             msg.message?.conversation ||
@@ -338,7 +340,13 @@ export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleInit,
             '';
           if (!body) continue;
 
-          const senderDigits = remoteJid.split('@')[0].replace(/\D/g, '');
+          // Prefer phone-number JID (@s.whatsapp.net) when Baileys v7 uses @lid
+          const pnJid = rawJid.endsWith('@s.whatsapp.net')
+            ? rawJid
+            : altJid.endsWith('@s.whatsapp.net')
+              ? altJid
+              : rawJid;
+          const senderDigits = pnJid.split('@')[0].split(':')[0].replace(/\D/g, '');
           if (!senderDigits) continue;
 
           try {
@@ -385,7 +393,6 @@ export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleInit,
 
     const toDigits = input.toPhoneE164.replace(/\D/g, '');
     const candidates = [toDigits];
-    // Brazilian mobile numbers: WhatsApp may register with or without the 9th digit
     if (toDigits.startsWith('55') && toDigits.length === 13 && toDigits[4] === '9') {
       candidates.push(toDigits.slice(0, 4) + toDigits.slice(5));
     } else if (toDigits.startsWith('55') && toDigits.length === 12) {
@@ -412,6 +419,7 @@ export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleInit,
         providerMessageId: sent?.key?.id || `byl_sent_${Date.now()}`,
       };
     } catch (err) {
+      this.logger.error(`Baileys sendMessage failed (${targetJid}):`, err);
       return {
         success: false,
         error: `Falha ao enviar via Baileys (${targetJid}): ${(err as Error).message}`,
