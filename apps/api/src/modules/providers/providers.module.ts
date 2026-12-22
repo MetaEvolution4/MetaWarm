@@ -4,10 +4,21 @@ import {
   SandboxWhatsAppProvider,
   WhatsAppProviderRegistry,
 } from './whatsapp-providers.service';
+import { BaileysWhatsAppProvider } from './baileys-provider.service';
 
 @Global()
 @Module({
-  providers: [SandboxWhatsAppProvider, MetaCloudWhatsAppProvider, WhatsAppProviderRegistry],
-  exports: [WhatsAppProviderRegistry, SandboxWhatsAppProvider, MetaCloudWhatsAppProvider],
+  providers: [
+    SandboxWhatsAppProvider,
+    MetaCloudWhatsAppProvider,
+    BaileysWhatsAppProvider,
+    WhatsAppProviderRegistry,
+  ],
+  exports: [
+    WhatsAppProviderRegistry,
+    SandboxWhatsAppProvider,
+    MetaCloudWhatsAppProvider,
+    BaileysWhatsAppProvider,
+  ],
 })
 export class ProvidersModule {}

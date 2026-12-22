@@ -8,6 +8,7 @@ import {
   ProviderSendMessageInput,
   ProviderSendMessageResult,
 } from './whatsapp-provider.interface';
+import { BaileysWhatsAppProvider } from './baileys-provider.service';
 
 @Injectable()
 export class SandboxWhatsAppProvider implements IWhatsAppProvider {
@@ -178,11 +179,15 @@ export class WhatsAppProviderRegistry {
   constructor(
     private readonly sandbox: SandboxWhatsAppProvider,
     private readonly metaCloud: MetaCloudWhatsAppProvider,
+    private readonly baileys: BaileysWhatsAppProvider,
   ) {}
 
   get(type: string): IWhatsAppProvider {
     if (type === ProviderType.META_CLOUD) {
       return this.metaCloud;
+    }
+    if (type === ProviderType.BAILEYS) {
+      return this.baileys;
     }
     return this.sandbox;
   }

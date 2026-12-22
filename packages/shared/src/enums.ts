@@ -39,6 +39,7 @@ export enum SubscriptionStatus {
 export enum ProviderType {
   META_CLOUD = 'META_CLOUD',
   BSP = 'BSP',
+  BAILEYS = 'BAILEYS',
   SANDBOX = 'SANDBOX',
 }
 

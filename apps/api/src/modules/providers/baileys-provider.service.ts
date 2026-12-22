@@ -1,0 +1,385 @@
+import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as QRCode from 'qrcode';
+import pino from 'pino';
+import makeWASocket, {
+  DisconnectReason,
+  WASocket,
+  fetchLatestBaileysVersion,
+  useMultiFileAuthState,
+} from '@whiskeysockets/baileys';
+import {
+  phoneAccounts,
+  networkParticipants,
+  connectionSessions,
+  eq,
+} from '@metawarm/database';
+import { ConnectionStatus, NetworkStatus, ProviderType } from '@metawarm/shared';
+import { DatabaseService } from '../../common/database.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
+import {
+  IWhatsAppProvider,
+  ProviderCapabilities,
+  ProviderConnectionResult,
+  ProviderSendMessageInput,
+  ProviderSendMessageResult,
+} from './whatsapp-provider.interface';
+
+interface BaileysSessionEntry {
+  phoneAccountId: string;
+  tenantId: string;
+  phoneE164: string;
+  socket: WASocket | null;
+  qrCodeDataUrl: string | null;
+  connected: boolean;
+  manualDisconnect: boolean;
+}
+
+@Injectable()
+export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleDestroy {
+  readonly type = ProviderType.BAILEYS;
+  readonly capabilities: ProviderCapabilities = {
+    supportsGroups: true,
+    supportsMedia: true,
+    supportsDeliveryWebhooks: true,
+    requiresTemplateOutside24h: false,
+    isSandbox: false,
+  };
+
+  private readonly logger = new Logger(BaileysWhatsAppProvider.name);
+  private readonly sessions = new Map<string, BaileysSessionEntry>();
+  private readonly sessionsRoot = path.resolve(process.cwd(), 'baileys_sessions');
+  private inboundHandler:
+    | ((payload: {
+        recipientPhoneId: string;
+        senderPhoneE164: string;
+        providerMessageId: string;
+        body: string;
+      }) => Promise<void>)
+    | null = null;
+
+  constructor(
+    private readonly database: DatabaseService,
+    private readonly realtime: RealtimeGateway,
+  ) {
+    if (!fs.existsSync(this.sessionsRoot)) {
+      fs.mkdirSync(this.sessionsRoot, { recursive: true });
+    }
+  }
+
+  registerInboundHandler(
+    handler: (payload: {
+      recipientPhoneId: string;
+      senderPhoneE164: string;
+      providerMessageId: string;
+      body: string;
+    }) => Promise<void>,
+  ) {
+    this.inboundHandler = handler;
+  }
+
+  getQrState(phoneAccountId: string) {
+    const entry = this.sessions.get(phoneAccountId);
+    return {
+      connected: entry?.connected ?? false,
+      qrCodeDataUrl: entry?.qrCodeDataUrl ?? null,
+    };
+  }
+
+  async connect(
+    phoneE164: string,
+    _credentials?: Record<string, string>,
+    context?: { phoneAccountId: string; tenantId: string },
+  ): Promise<ProviderConnectionResult> {
+    if (!context?.phoneAccountId || !context?.tenantId) {
+      return { connected: false, error: 'Contexto do número ausente para iniciar sessão Baileys.' };
+    }
+
+    const { phoneAccountId, tenantId } = context;
+    const existing = this.sessions.get(phoneAccountId);
+    if (existing?.connected && existing.socket) {
+      return { connected: true, sessionToken: `baileys_active_${phoneAccountId}` };
+    }
+
+    // Close any stale socket before creating a new one
+    if (existing?.socket) {
+      try {
+        existing.manualDisconnect = true;
+        existing.socket.end(undefined);
+      } catch {
+        // ignore
+      }
+    }
+
+    const authDir = path.join(this.sessionsRoot, phoneAccountId);
+    if (!fs.existsSync(authDir)) {
+      fs.mkdirSync(authDir, { recursive: true });
+    }
+
+    const entry: BaileysSessionEntry = {
+      phoneAccountId,
+      tenantId,
+      phoneE164,
+      socket: null,
+      qrCodeDataUrl: null,
+      connected: false,
+      manualDisconnect: false,
+    };
+    this.sessions.set(phoneAccountId, entry);
+
+    try {
+      const qrOrOpenResult = await this.startSocket(entry, authDir);
+      return qrOrOpenResult;
+    } catch (err) {
+      this.logger.error(`Baileys connect error (${phoneAccountId}): ${(err as Error).message}`);
+      return {
+        connected: false,
+        error: `Falha ao iniciar sessão Baileys: ${(err as Error).message}`,
+      };
+    }
+  }
+
+  private async startSocket(
+    entry: BaileysSessionEntry,
+    authDir: string,
+  ): Promise<ProviderConnectionResult> {
+    const { state, saveCreds } = await useMultiFileAuthState(authDir);
+    let version: [number, number, number] | undefined;
+    try {
+      const latest = await fetchLatestBaileysVersion();
+      version = latest.version;
+    } catch {
+      // Use Baileys bundled default version if offline
+    }
+
+    const sock = makeWASocket({
+      ...(version ? { version } : {}),
+      auth: state,
+      printQRInTerminal: false,
+      logger: pino({ level: 'silent' }) as any,
+      browser: ['MetaWarm', 'Chrome', '1.0.0'],
+      syncFullHistory: false,
+    });
+
+    entry.socket = sock;
+    sock.ev.on('creds.update', saveCreds);
+
+    return new Promise<ProviderConnectionResult>((resolve) => {
+      let settled = false;
+      const settleOnce = (res: ProviderConnectionResult) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timeout);
+          resolve(res);
+        }
+      };
+
+      const timeout = setTimeout(() => {
+        settleOnce({
+          connected: false,
+          awaitingQrScan: true,
+          qrCodeDataUrl: entry.qrCodeDataUrl ?? undefined,
+        });
+      }, 12000);
+
+      sock.ev.on('connection.update', async (update) => {
+        const { connection, lastDisconnect, qr } = update;
+
+        if (qr) {
+          try {
+            const qrDataUrl = await QRCode.toDataURL(qr, { width: 280, margin: 2 });
+            entry.qrCodeDataUrl = qrDataUrl;
+            entry.connected = false;
+            this.realtime.emitToTenant(entry.tenantId, 'phone:qr', {
+              phoneAccountId: entry.phoneAccountId,
+              qrCodeDataUrl: qrDataUrl,
+            });
+            settleOnce({
+              connected: false,
+              awaitingQrScan: true,
+              qrCodeDataUrl: qrDataUrl,
+            });
+          } catch (err) {
+            this.logger.warn(`QR generation failed: ${(err as Error).message}`);
+          }
+        }
+
+        if (connection === 'open') {
+          entry.connected = true;
+          entry.qrCodeDataUrl = null;
+          const now = new Date();
+          this.logger.log(`Baileys connected for phoneAccountId=${entry.phoneAccountId}`);
+
+          await this.database.db
+            .update(phoneAccounts)
+            .set({
+              connectionStatus: ConnectionStatus.CONNECTED,
+              lastConnectedAt: now,
+              lastErrorMessage: null,
+              updatedAt: now,
+            })
+            .where(eq(phoneAccounts.id, entry.phoneAccountId));
+
+          await this.database.db.insert(connectionSessions).values({
+            tenantId: entry.tenantId,
+            phoneAccountId: entry.phoneAccountId,
+            status: ConnectionStatus.CONNECTED,
+            connectedAt: now,
+          });
+
+          this.realtime.emitToTenant(entry.tenantId, 'phone:qr', {
+            phoneAccountId: entry.phoneAccountId,
+            qrCodeDataUrl: null,
+            connected: true,
+          });
+          this.realtime.emitToTenant(entry.tenantId, 'phone:updated', {
+            phoneAccountId: entry.phoneAccountId,
+          });
+
+          settleOnce({
+            connected: true,
+            sessionToken: `baileys_open_${entry.phoneAccountId}_${Date.now()}`,
+          });
+        }
+
+        if (connection === 'close') {
+          entry.connected = false;
+          const statusCode = (lastDisconnect?.error as any)?.output?.statusCode;
+          const isLoggedOut = statusCode === DisconnectReason.loggedOut;
+
+          if (isLoggedOut) {
+            // Clear stale credentials on explicit logout
+            try {
+              fs.rmSync(authDir, { recursive: true, force: true });
+            } catch {
+              // ignore
+            }
+          }
+
+          if (!entry.manualDisconnect && !isLoggedOut) {
+            this.logger.log(`Baileys reconnecting for ${entry.phoneAccountId} (code=${statusCode})`);
+            setTimeout(() => {
+              if (!entry.manualDisconnect) {
+                this.startSocket(entry, authDir).catch(() => undefined);
+              }
+            }, 3000);
+          } else {
+            const now = new Date();
+            await this.database.db
+              .update(phoneAccounts)
+              .set({
+                connectionStatus: ConnectionStatus.DISCONNECTED,
+                networkStatus: NetworkStatus.OUT_OF_NETWORK,
+                lastDisconnectedAt: now,
+                updatedAt: now,
+              })
+              .where(eq(phoneAccounts.id, entry.phoneAccountId));
+
+            await this.database.db
+              .update(networkParticipants)
+              .set({ isActiveInNetwork: false, isEligible: false, leftAt: now })
+              .where(eq(networkParticipants.phoneAccountId, entry.phoneAccountId));
+
+            this.realtime.emitToTenant(entry.tenantId, 'phone:updated', {
+              phoneAccountId: entry.phoneAccountId,
+            });
+          }
+
+          settleOnce({
+            connected: false,
+            error: isLoggedOut
+              ? 'Sessão WhatsApp desconectada no celular. Escaneie o QR Code novamente.'
+              : `Conexão encerrada (código ${statusCode ?? 'desconhecido'}).`,
+          });
+        }
+      });
+
+      sock.ev.on('messages.upsert', async (event) => {
+        if (event.type !== 'notify' || !this.inboundHandler) return;
+        for (const msg of event.messages) {
+          if (msg.key.fromMe) continue;
+          const remoteJid = msg.key.remoteJid || '';
+          if (!remoteJid || remoteJid.endsWith('@g.us') || remoteJid === 'status@broadcast') continue;
+
+          const body =
+            msg.message?.conversation ||
+            msg.message?.extendedTextMessage?.text ||
+            msg.message?.imageMessage?.caption ||
+            '';
+          if (!body) continue;
+
+          const senderDigits = remoteJid.split('@')[0].replace(/\D/g, '');
+          if (!senderDigits) continue;
+
+          try {
+            await this.inboundHandler({
+              recipientPhoneId: entry.phoneAccountId,
+              senderPhoneE164: `+${senderDigits}`,
+              providerMessageId: msg.key.id || `byl_${Date.now()}`,
+              body,
+            });
+          } catch (err) {
+            this.logger.warn(`Inbound Baileys message error: ${(err as Error).message}`);
+          }
+        }
+      });
+    });
+  }
+
+  async disconnect(_phoneE164: string, context?: { phoneAccountId: string }): Promise<void> {
+    if (!context?.phoneAccountId) return;
+    const entry = this.sessions.get(context.phoneAccountId);
+    if (!entry) return;
+    entry.manualDisconnect = true;
+    entry.connected = false;
+    entry.qrCodeDataUrl = null;
+    try {
+      entry.socket?.end(undefined);
+    } catch {
+      // ignore
+    }
+    this.sessions.delete(context.phoneAccountId);
+  }
+
+  async sendMessage(input: ProviderSendMessageInput): Promise<ProviderSendMessageResult> {
+    if (!input.phoneAccountId) {
+      return { success: false, error: 'phoneAccountId ausente para envio via Baileys.' };
+    }
+    const entry = this.sessions.get(input.phoneAccountId);
+    if (!entry?.socket || !entry.connected) {
+      return {
+        success: false,
+        error: 'Sessão Baileys não está conectada. Escaneie o QR Code na aba Chips.',
+      };
+    }
+
+    const toDigits = input.toPhoneE164.replace(/\D/g, '');
+    const jid = `${toDigits}@s.whatsapp.net`;
+
+    try {
+      const sent = await entry.socket.sendMessage(jid, { text: input.body });
+      return {
+        success: true,
+        providerMessageId: sent?.key?.id || `byl_sent_${Date.now()}`,
+      };
+    } catch (err) {
+      return {
+        success: false,
+        error: `Falha ao enviar via Baileys: ${(err as Error).message}`,
+      };
+    }
+  }
+
+  async onModuleDestroy() {
+    for (const entry of this.sessions.values()) {
+      entry.manualDisconnect = true;
+      try {
+        entry.socket?.end(undefined);
+      } catch {
+        // ignore
+      }
+    }
+    this.sessions.clear();
+  }
+}

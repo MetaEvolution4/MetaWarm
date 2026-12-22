@@ -32,6 +32,7 @@ import { CryptoService } from '../../common/crypto.service';
 import { RedisService } from '../../common/redis.service';
 import { QUEUES } from '../../common/queues.constants';
 import { WhatsAppProviderRegistry } from '../providers/whatsapp-providers.service';
+import { BaileysWhatsAppProvider } from '../providers/baileys-provider.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 
 @Injectable()
@@ -43,9 +44,45 @@ export class NetworkService {
     private readonly cryptoService: CryptoService,
     private readonly redis: RedisService,
     private readonly providerRegistry: WhatsAppProviderRegistry,
+    private readonly baileysProvider: BaileysWhatsAppProvider,
     private readonly realtime: RealtimeGateway,
     @InjectQueue(QUEUES.AUTO_REPLY) private readonly autoReplyQueue: Queue,
-  ) {}
+  ) {
+    this.baileysProvider.registerInboundHandler(async (payload) => {
+      // Check if sender belongs to an active authorized test session
+      const [senderPhone] = await this.database.db
+        .select()
+        .from(phoneAccounts)
+        .where(eq(phoneAccounts.phoneE164, payload.senderPhoneE164))
+        .limit(1);
+
+      let activeSessionId: string | null = null;
+      if (senderPhone) {
+        const sessions = await this.database.db
+          .select()
+          .from(testSessions)
+          .where(
+            and(
+              eq(testSessions.status, 'ACTIVE'),
+              sql`((${testSessions.initiatorPhoneId} = ${senderPhone.id} AND ${testSessions.responderPhoneId} = ${payload.recipientPhoneId}) OR (${testSessions.initiatorPhoneId} = ${payload.recipientPhoneId} AND ${testSessions.responderPhoneId} = ${senderPhone.id}))`,
+            ),
+          )
+          .orderBy(desc(testSessions.startedAt))
+          .limit(1);
+        activeSessionId = sessions[0]?.id ?? null;
+      }
+
+      await this.ingestInboundMessage({
+        recipientPhoneId: payload.recipientPhoneId,
+        senderPhoneId: senderPhone?.id ?? null,
+        senderPhoneE164: payload.senderPhoneE164,
+        testSessionId: activeSessionId,
+        providerMessageId: payload.providerMessageId,
+        body: payload.body,
+        isExternalPrivate: !activeSessionId,
+      });
+    });
+  }
 
   async getPublicNetworkSummary() {
     const onlineRows = await this.database.db
@@ -321,6 +358,7 @@ export class NetworkService {
     }
 
     const result = await provider.sendMessage({
+      phoneAccountId: params.fromPhone.id,
       fromPhoneE164: params.fromPhone.phoneE164,
       toPhoneE164: params.toPhone.phoneE164,
       phoneNumberId: params.fromPhone.providerPhoneNumberId,

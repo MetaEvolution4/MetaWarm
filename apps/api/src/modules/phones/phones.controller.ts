@@ -21,6 +21,11 @@ export class PhonesController {
     return this.service.create(user, dto, req.ip);
   }
 
+  @Get(':id/qr')
+  qr(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.service.getQrCode(user.tenantId!, id);
+  }
+
   @Post(':id/connect')
   connect(@CurrentUser() user: AuthUser, @Param('id') id: string, @Req() req: Request) {
     return this.service.connect(user, id, req.ip);

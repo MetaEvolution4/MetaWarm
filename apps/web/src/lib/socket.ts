@@ -20,6 +20,7 @@ export function connectRealtime(onEvent: (event: string, data: unknown) => void)
   const events = [
     'phone:updated',
     'phone:removed',
+    'phone:qr',
     'network:master',
     'network:metrics',
     'message:new',

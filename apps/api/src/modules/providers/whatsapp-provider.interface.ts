@@ -10,12 +10,15 @@ export interface ProviderCapabilities {
 
 export interface ProviderConnectionResult {
   connected: boolean;
+  awaitingQrScan?: boolean;
+  qrCodeDataUrl?: string;
   sessionToken?: string;
   error?: string;
   restricted?: boolean;
 }
 
 export interface ProviderSendMessageInput {
+  phoneAccountId?: string;
   fromPhoneE164: string;
   toPhoneE164: string;
   phoneNumberId?: string | null;
@@ -36,7 +39,11 @@ export interface ProviderSendMessageResult {
 export interface IWhatsAppProvider {
   readonly type: ProviderType;
   readonly capabilities: ProviderCapabilities;
-  connect(phoneE164: string, credentials?: Record<string, string>): Promise<ProviderConnectionResult>;
-  disconnect(phoneE164: string): Promise<void>;
+  connect(
+    phoneE164: string,
+    credentials?: Record<string, string>,
+    context?: { phoneAccountId: string; tenantId: string },
+  ): Promise<ProviderConnectionResult>;
+  disconnect(phoneE164: string, context?: { phoneAccountId: string }): Promise<void>;
   sendMessage(input: ProviderSendMessageInput): Promise<ProviderSendMessageResult>;
 }

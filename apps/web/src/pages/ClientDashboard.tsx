@@ -88,6 +88,7 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
   const [billingMethod, setBillingMethod] = useState<'PIX' | 'PIX_AUTO' | 'BOLETO' | 'CARD'>('PIX');
   const [couponCode, setCouponCode] = useState('');
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [qrByPhone, setQrByPhone] = useState<Record<string, string | null>>({});
 
   const notifyUser = (text: string, type: 'ok' | 'err' = 'ok') => {
     setToast({ text, type });
@@ -149,7 +150,13 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
 
   useEffect(() => {
     loadCore();
-    connectRealtime(() => {
+    connectRealtime((event, data: any) => {
+      if (event === 'phone:qr' && data?.phoneAccountId) {
+        setQrByPhone((prev) => ({ ...prev, [data.phoneAccountId]: data.qrCodeDataUrl ?? null }));
+        if (data.connected) {
+          notifyUser('WhatsApp pareado via QR Code com sucesso!');
+        }
+      }
       loadCore();
       loadTabData();
     });
@@ -215,8 +222,16 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
 
   const phoneAction = async (id: string, action: 'connect' | 'disconnect' | 'reconnect') => {
     try {
-      await apiFetch(`/phones/${id}/${action}`, { method: 'POST' });
-      notifyUser(`Ação "${action}" executada.`);
+      const res = await apiFetch(`/phones/${id}/${action}`, { method: 'POST' });
+      if (res?.awaitingQrScan) {
+        if (res.qrCodeDataUrl) {
+          setQrByPhone((prev) => ({ ...prev, [id]: res.qrCodeDataUrl }));
+        }
+        notifyUser('Escaneie o QR Code no WhatsApp do seu celular para concluir a conexão.');
+      } else {
+        setQrByPhone((prev) => ({ ...prev, [id]: null }));
+        notifyUser(`Ação "${action}" executada.`);
+      }
       loadCore();
     } catch (err) {
       notifyUser((err as Error).message, 'err');
@@ -599,8 +614,9 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
                     onChange={(e) => setNewPhone({ ...newPhone, providerType: e.target.value })}
                     className="rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3 py-2 text-sm"
                   >
+                    <option value="BAILEYS">Baileys (WhatsApp Web / QR Code)</option>
+                    <option value="META_CLOUD">Meta WhatsApp Cloud API (Oficial)</option>
                     <option value="SANDBOX">Sandbox Oficial de Testes</option>
-                    <option value="META_CLOUD">Meta WhatsApp Cloud API</option>
                   </select>
                 </div>
                 {newPhone.providerType === 'META_CLOUD' && (
@@ -676,6 +692,47 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
                         )}
                       </div>
                     </div>
+
+                    {/* Baileys QR Code Pairing Box */}
+                    {phone.providerType === 'BAILEYS' && !isConnected && (qrByPhone[phone.id] || phone.connectionStatus === 'CONNECTING') && (
+                      <div className="rounded-xl bg-brand-50/60 dark:bg-brand-950/30 border border-brand-200 dark:border-brand-800 p-4 flex flex-col sm:flex-row items-center gap-4">
+                        {qrByPhone[phone.id] ? (
+                          <img
+                            src={qrByPhone[phone.id]!}
+                            alt="QR Code WhatsApp Baileys"
+                            className="h-44 w-44 rounded-xl bg-white p-2 border border-slate-200 shadow-sm"
+                          />
+                        ) : (
+                          <div className="h-44 w-44 rounded-xl bg-white dark:bg-zinc-900 border border-dashed border-brand-300 flex items-center justify-center text-xs text-slate-500 text-center p-3">
+                            Gerando QR Code do WhatsApp...
+                          </div>
+                        )}
+                        <div className="space-y-2 text-xs">
+                          <div className="font-bold text-sm text-brand-700 dark:text-brand-300">
+                            Pareamento WhatsApp via Baileys (QR Code)
+                          </div>
+                          <ol className="list-decimal pl-4 space-y-1 text-slate-600 dark:text-zinc-300">
+                            <li>Abra o <strong>WhatsApp</strong> no seu celular.</li>
+                            <li>Toque em <strong>Aparelhos conectados → Conectar um aparelho</strong>.</li>
+                            <li>Aponte a câmera para o QR Code ao lado.</li>
+                          </ol>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const q = await apiFetch(`/phones/${phone.id}/qr`);
+                              if (q?.qrCodeDataUrl) {
+                                setQrByPhone((prev) => ({ ...prev, [phone.id]: q.qrCodeDataUrl }));
+                              } else {
+                                phoneAction(phone.id, 'connect');
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg bg-brand-600 text-white px-3 py-1.5 font-semibold"
+                          >
+                            <RefreshCw className="h-3.5 w-3.5" /> Atualizar QR Code
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
                     {/* Network Participation Toggle (clearly separated from WhatsApp connection) */}
                     <div className="flex items-center justify-between pt-1">
@@ -1204,6 +1261,40 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
         {/* TAB 6: HELP & HOW IT WORKS */}
         {tab === 'howto' && (
           <div className="space-y-4 text-sm">
+            {/* Baileys QR Code Guide */}
+            <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-emerald-200 dark:border-emerald-800 p-6 space-y-3 shadow-sm">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <span className="inline-block rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 px-3 py-0.5 text-xs font-semibold mb-2">
+                    Conexão Rápida por QR Code
+                  </span>
+                  <h3 className="text-base font-bold">
+                    Conectar seu WhatsApp do celular via Baileys (QR Code)
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-zinc-400 mt-1">
+                    Permite conectar um número de WhatsApp diretamente escaneando o QR Code (protocolo WhatsApp Web Multi-Device), enviando e recebendo mensagens reais no seu celular.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab('chips');
+                    setShowAddPhone(true);
+                    setNewPhone((prev) => ({ ...prev, providerType: 'BAILEYS' }));
+                  }}
+                  className="rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 text-xs font-semibold"
+                >
+                  Conectar com Baileys (QR Code)
+                </button>
+              </div>
+              <ol className="list-decimal pl-5 space-y-1 text-xs text-slate-600 dark:text-zinc-300">
+                <li>Na aba <strong>Chips</strong>, clique em <strong>Cadastrar Número</strong> e escolha <strong>Baileys (WhatsApp Web / QR Code)</strong>.</li>
+                <li>Clique em <strong>Conectar</strong> no cartão do número para gerar o QR Code na tela.</li>
+                <li>No celular, abra o WhatsApp → <strong>Aparelhos conectados → Conectar um aparelho</strong> e escaneie o QR Code.</li>
+                <li>Assim que parear, o status muda automaticamente para <strong>Conectado</strong>. Mensagens particulares externas nunca recebem auto-resposta.</li>
+              </ol>
+            </div>
+
             {/* Step-by-step Meta Cloud API Configuration Guide */}
             <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-brand-200 dark:border-brand-800 p-6 space-y-5 shadow-sm">
               <div className="flex flex-wrap items-start justify-between gap-3">

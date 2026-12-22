@@ -40,6 +40,7 @@ import { CryptoService } from '../../common/crypto.service';
 import { AuditService } from '../../common/audit.service';
 import { AuthUser } from '../../common/decorators';
 import { WhatsAppProviderRegistry } from '../providers/whatsapp-providers.service';
+import { BaileysWhatsAppProvider } from '../providers/baileys-provider.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CreatePhoneDto, ToggleNetworkDto, UpdatePhoneSettingsDto } from './phones.dto';
@@ -51,6 +52,7 @@ export class PhonesService {
     private readonly cryptoService: CryptoService,
     private readonly auditService: AuditService,
     private readonly providerRegistry: WhatsAppProviderRegistry,
+    private readonly baileysProvider: BaileysWhatsAppProvider,
     private readonly realtime: RealtimeGateway,
     private readonly notifications: NotificationsService,
   ) {}
@@ -249,8 +251,22 @@ export class PhonesService {
       credentials = JSON.parse(this.cryptoService.decrypt(phone.providerCredentialsEnc));
     }
 
-    const result = await provider.connect(phone.phoneE164, credentials);
+    const result = await provider.connect(phone.phoneE164, credentials, {
+      phoneAccountId: phone.id,
+      tenantId,
+    });
     const now = new Date();
+
+    if (result.awaitingQrScan) {
+      this.realtime.emitToTenant(tenantId, 'phone:updated', { phoneAccountId: phone.id });
+      return {
+        ...phone,
+        providerCredentialsEnc: undefined,
+        connectionStatus: ConnectionStatus.CONNECTING,
+        awaitingQrScan: true,
+        qrCodeDataUrl: result.qrCodeDataUrl ?? null,
+      };
+    }
 
     if (result.connected) {
       const [updated] = await this.database.db
@@ -344,7 +360,7 @@ export class PhonesService {
     const phone = await this.getOwnedPhone(tenantId, phoneId);
 
     const provider = this.providerRegistry.get(phone.providerType);
-    await provider.disconnect(phone.phoneE164);
+    await provider.disconnect(phone.phoneE164, { phoneAccountId: phone.id });
 
     const now = new Date();
     const nextNetStatus = deriveNetworkStatusOnConnectionChange(
@@ -398,6 +414,15 @@ export class PhonesService {
 
     this.realtime.emitToTenant(tenantId, 'phone:updated', { phoneAccountId: phone.id });
     return { ...updated, providerCredentialsEnc: undefined };
+  }
+
+  async getQrCode(tenantId: string, phoneId: string) {
+    const phone = await this.getOwnedPhone(tenantId, phoneId);
+    if (phone.providerType !== ProviderType.BAILEYS) {
+      return { supported: false, qrCodeDataUrl: null, connected: phone.connectionStatus === ConnectionStatus.CONNECTED };
+    }
+    const state = this.baileysProvider.getQrState(phone.id);
+    return { supported: true, ...state };
   }
 
   async reconnect(user: AuthUser, phoneId: string, ipAddress?: string) {
