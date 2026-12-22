@@ -1,0 +1,95 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: metawarm_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-metawarm}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-metawarm_dev_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-metawarm}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - metawarm_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-metawarm} -d ${POSTGRES_DB:-metawarm}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: metawarm_redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - metawarm_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.api
+    container_name: metawarm_api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-metawarm}:${POSTGRES_PASSWORD:-metawarm_dev_secret}@postgres:5432/${POSTGRES_DB:-metawarm}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      RUN_WORKERS_INLINE: "false"
+    ports:
+      - "${API_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.api
+    container_name: metawarm_worker
+    restart: unless-stopped
+    command: ["node", "apps/api/dist/worker.main.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-metawarm}:${POSTGRES_PASSWORD:-metawarm_dev_secret}@postgres:5432/${POSTGRES_DB:-metawarm}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.web
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:3000}
+    container_name: metawarm_web
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "${WEB_PORT:-8080}:80"
+
+volumes:
+  metawarm_pgdata:
+  metawarm_redisdata:

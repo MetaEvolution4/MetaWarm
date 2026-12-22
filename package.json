@@ -1,0 +1,20 @@
+{
+  "name": "metawarm-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@metawarm/shared && npm run build --workspace=@metawarm/database && npm run build --workspace=@metawarm/api && npm run build --workspace=@metawarm/web",
+    "dev:api": "npm run start:dev --workspace=@metawarm/api",
+    "dev:worker": "npm run start:worker:dev --workspace=@metawarm/api",
+    "dev:web": "npm run dev --workspace=@metawarm/web",
+    "db:generate": "npm run generate --workspace=@metawarm/database",
+    "db:migrate": "npm run migrate --workspace=@metawarm/database",
+    "db:push": "npm run push --workspace=@metawarm/database",
+    "db:seed": "npm run seed --workspace=@metawarm/database",
+    "test": "npm run test --workspace=@metawarm/api"
+  }
+}
