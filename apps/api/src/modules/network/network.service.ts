@@ -35,6 +35,7 @@ import { QUEUES } from '../../common/queues.constants';
 import { WhatsAppProviderRegistry } from '../providers/whatsapp-providers.service';
 import { BaileysWhatsAppProvider } from '../providers/baileys-provider.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { pickRandomTestImage } from './test-media.helper';
 
 @Injectable()
 export class NetworkService {
@@ -196,6 +197,8 @@ export class NetworkService {
         ScenarioType.PRODUCT_INFO,
         ScenarioType.SERVICE_CONFIRMATION,
         ScenarioType.DELIVERY_TEST,
+        ScenarioType.MEDIA_TEST,
+        ScenarioType.MEDIA_TEST,
       ];
       const scenarioType = scenarios[Math.floor(Math.random() * scenarios.length)];
 
@@ -340,12 +343,26 @@ export class NetworkService {
       messageBody = `[Teste de Falha MetaWarm] __SIMULATE_FAILURE__`;
     }
 
+    const shouldSendImage =
+      params.scenarioType === ScenarioType.MEDIA_TEST ||
+      (!params.customMessage && params.scenarioType !== ScenarioType.FAILURE_TEST && Math.random() < 0.25);
+
+    let mediaBuffer: Buffer | null = null;
+    if (shouldSendImage) {
+      const img = pickRandomTestImage();
+      mediaBuffer = img.buffer;
+      if (!params.customMessage) {
+        messageBody = img.caption;
+      }
+    }
+
     const sendResult = await this.sendAuthorizedSessionMessage({
       sessionId: session.id,
       fromPhone: initiator,
       toPhone: responder,
       body: messageBody,
-      contentType: params.scenarioType === ScenarioType.MEDIA_TEST ? 'DOCUMENT' : 'TEXT',
+      contentType: shouldSendImage ? 'IMAGE' : 'TEXT',
+      mediaBuffer,
     });
 
     await this.database.db
@@ -366,6 +383,7 @@ export class NetworkService {
     toPhone: typeof phoneAccounts.$inferSelect;
     body: string;
     contentType?: 'TEXT' | 'IMAGE' | 'AUDIO' | 'DOCUMENT';
+    mediaBuffer?: Buffer | null;
     replyToMessageId?: string;
   }) {
     const provider = this.providerRegistry.get(params.fromPhone.providerType);
@@ -375,14 +393,21 @@ export class NetworkService {
       accessToken = creds.accessToken;
     }
 
+    const resolvedContentType = params.contentType || 'TEXT';
+    const resolvedMediaBuffer =
+      resolvedContentType === 'IMAGE'
+        ? params.mediaBuffer || pickRandomTestImage().buffer
+        : null;
+
     const result = await provider.sendMessage({
       phoneAccountId: params.fromPhone.id,
       fromPhoneE164: params.fromPhone.phoneE164,
       toPhoneE164: params.toPhone.phoneE164,
       phoneNumberId: params.fromPhone.providerPhoneNumberId,
       accessToken,
-      contentType: params.contentType || 'TEXT',
+      contentType: resolvedContentType,
       body: params.body,
+      mediaBuffer: resolvedMediaBuffer,
       isAutomatedTest: true,
     });
 
@@ -519,8 +544,14 @@ export class NetworkService {
       })
       .where(eq(phoneAccounts.id, recipient.id));
 
-    if (params.senderPhoneId) {
-      await this.recordContactInteraction(recipient.tenantId, params.senderPhoneId, params.senderPhoneE164);
+    // Always ensure the sender contact is registered for the receiving number (both DB catalog & WhatsApp device)
+    if (params.senderPhoneE164) {
+      await this.recordContactInteraction(
+        recipient.tenantId,
+        params.senderPhoneId ?? null,
+        params.senderPhoneE164,
+        recipient.id,
+      );
     }
 
     this.realtime.emitToTenant(recipient.tenantId, 'message:new', inbound);
@@ -552,14 +583,23 @@ export class NetworkService {
     return { deduplicated: false, message: inbound, autoReplyQueued: isEligibleForAutoReply };
   }
 
-  private async recordContactInteraction(tenantId: string, peerPhoneId: string, peerPhoneE164: string) {
-    const [participant] = await this.database.db
-      .select()
-      .from(networkParticipants)
-      .where(eq(networkParticipants.phoneAccountId, peerPhoneId))
-      .limit(1);
+  private async recordContactInteraction(
+    tenantId: string,
+    peerPhoneId: string | null,
+    peerPhoneE164: string,
+    receivingPhoneAccountId?: string,
+  ) {
+    let participant: typeof networkParticipants.$inferSelect | undefined;
+    if (peerPhoneId) {
+      const [found] = await this.database.db
+        .select()
+        .from(networkParticipants)
+        .where(eq(networkParticipants.phoneAccountId, peerPhoneId))
+        .limit(1);
+      participant = found;
+    }
 
-    const alias = participant?.contactAlias || `me_Contato_${peerPhoneE164.slice(-3)}`;
+    const alias = participant?.contactAlias || `me_Contato_${peerPhoneE164.replace(/\D/g, '').slice(-4)}`;
 
     const existing = await this.database.db
       .select()
@@ -573,7 +613,7 @@ export class NetworkService {
         .set({
           interactionCount: existing[0].interactionCount + 1,
           lastContactAt: new Date(),
-          networkStatus: participant?.isActiveInNetwork ? 'PARTICIPATING' : 'OUT_OF_NETWORK',
+          networkStatus: participant?.isActiveInNetwork ? 'PARTICIPATING' : existing[0].networkStatus,
         })
         .where(eq(contacts.id, existing[0].id));
     } else {
@@ -584,6 +624,11 @@ export class NetworkService {
         networkStatus: participant?.isActiveInNetwork ? 'PARTICIPATING' : 'OUT_OF_NETWORK',
         interactionCount: 1,
       });
+    }
+
+    // Ensure the sender contact is registered on the receiving Baileys WhatsApp device (idempotent per device)
+    if (receivingPhoneAccountId) {
+      await this.baileysProvider.ensureContactSaved(receivingPhoneAccountId, peerPhoneE164, alias);
     }
   }
 }

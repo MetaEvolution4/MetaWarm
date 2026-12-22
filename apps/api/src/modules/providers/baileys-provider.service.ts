@@ -49,6 +49,7 @@ export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleInit,
 
   private readonly logger = new Logger(BaileysWhatsAppProvider.name);
   private readonly sessions = new Map<string, BaileysSessionEntry>();
+  private readonly savedContactsOnDevice = new Set<string>();
   private readonly sessionsRoot = path.resolve(process.cwd(), 'baileys_sessions');
   private inboundHandler:
     | ((payload: {
@@ -458,7 +459,15 @@ export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleInit,
     }
 
     try {
-      const sent = await entry.socket.sendMessage(targetJid, { text: input.body });
+      let content: any = { text: input.body };
+      if (input.contentType === 'IMAGE') {
+        if (input.mediaBuffer) {
+          content = { image: input.mediaBuffer, caption: input.body, mimetype: 'image/png' };
+        } else if (input.mediaUrl) {
+          content = { image: { url: input.mediaUrl }, caption: input.body };
+        }
+      }
+      const sent = await entry.socket.sendMessage(targetJid, content);
       return {
         success: true,
         providerMessageId: sent?.key?.id || `byl_sent_${Date.now()}`,
@@ -469,6 +478,40 @@ export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleInit,
         success: false,
         error: `Falha ao enviar via Baileys (${targetJid}): ${(err as Error).message}`,
       };
+    }
+  }
+
+  /**
+   * Registers an unknown sender contact on the receiving WhatsApp device (addressbook app-state)
+   * when supported by Baileys v7.
+   */
+  async ensureContactSaved(
+    phoneAccountId: string,
+    contactPhoneE164: string,
+    displayName: string,
+  ): Promise<boolean> {
+    const entry = this.sessions.get(phoneAccountId);
+    if (!entry?.socket || !entry.connected) return false;
+    if (typeof entry.socket.addOrEditContact !== 'function') return false;
+
+    const digits = contactPhoneE164.replace(/\D/g, '');
+    if (!digits) return false;
+    const cacheKey = `${phoneAccountId}:${digits}`;
+    if (this.savedContactsOnDevice.has(cacheKey)) return true;
+    const jid = `${digits}@s.whatsapp.net`;
+
+    try {
+      await entry.socket.addOrEditContact(jid, {
+        fullName: displayName,
+        firstName: displayName,
+        saveOnPrimaryAddressbook: true,
+      });
+      this.savedContactsOnDevice.add(cacheKey);
+      this.logger.log(`Contact ${displayName} (${contactPhoneE164}) registered on phone ${phoneAccountId}`);
+      return true;
+    } catch (err) {
+      this.logger.debug(`addOrEditContact skipped for ${contactPhoneE164}: ${(err as Error).message}`);
+      return false;
     }
   }
 

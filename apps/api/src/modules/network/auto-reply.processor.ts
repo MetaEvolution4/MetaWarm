@@ -193,12 +193,14 @@ export class AutoReplyProcessor extends WorkerHost {
         })
         .where(eq(testSessions.id, session.id));
 
-      // Send reply via authorized provider
+      // Send reply via authorized provider (~20% chance of attaching a test image)
+      const sendImageReply = Math.random() < 0.2;
       const outboundReply = await this.networkService.sendAuthorizedSessionMessage({
         sessionId: session.id,
         fromPhone: responderPhone,
         toPhone: peerPhone,
         body: replyText,
+        contentType: sendImageReply ? 'IMAGE' : 'TEXT',
         replyToMessageId: inbound.id,
       });
 

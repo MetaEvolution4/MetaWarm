@@ -26,6 +26,7 @@ export interface ProviderSendMessageInput {
   contentType: 'TEXT' | 'IMAGE' | 'AUDIO' | 'DOCUMENT';
   body: string;
   mediaUrl?: string | null;
+  mediaBuffer?: Buffer | null;
   isAutomatedTest: boolean;
 }
 
