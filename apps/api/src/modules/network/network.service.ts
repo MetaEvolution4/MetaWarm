@@ -86,7 +86,7 @@ export class NetworkService {
         senderPhoneId: senderPhone?.id ?? null,
         senderPhoneE164: payload.senderPhoneE164,
         testSessionId: activeSessionId,
-        providerMessageId: payload.providerMessageId,
+        providerMessageId: `in_${payload.recipientPhoneId.slice(0, 8)}_${payload.providerMessageId}`,
         body: payload.body,
         isExternalPrivate: !activeSessionId,
       });
