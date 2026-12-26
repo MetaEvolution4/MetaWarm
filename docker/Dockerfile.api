@@ -30,5 +30,8 @@ COPY --from=builder /app/packages/database/drizzle packages/database/drizzle
 COPY --from=builder /app/apps/api/package.json apps/api/
 COPY --from=builder /app/apps/api/dist apps/api/dist
 
+RUN mkdir -p /app/baileys_sessions && chown -R node:node /app/baileys_sessions
+USER node
+
 EXPOSE 3000
 CMD ["node", "apps/api/dist/main.js"]

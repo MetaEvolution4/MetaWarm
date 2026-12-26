@@ -1,9 +1,56 @@
-import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { ApiBearerAuth, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { IsEnum, IsInt, IsNumber, IsOptional, IsString, Max, Min, MinLength } from 'class-validator';
 import { PaymentMethod, RoleCode } from '@metawarm/shared';
 import { AuthUser, CurrentUser, Roles } from '../../common/decorators';
 import { AdminService } from './admin.service';
 import { BillingService } from '../billing/billing.service';
+
+export class AdminUpdateTenantDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  legalName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(50000)
+  contractedNumbers?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  dueDate?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(80)
+  customDiscountPct?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  planCode?: string;
+}
+
+export class SuspendTenantDto {
+  @ApiProperty()
+  @IsString()
+  @MinLength(3)
+  reason: string;
+}
+
+export class ManualPayDto {
+  @ApiPropertyOptional({ enum: PaymentMethod })
+  @IsOptional()
+  @IsEnum(PaymentMethod)
+  method?: PaymentMethod;
+}
 
 @ApiTags('Admin')
 @ApiBearerAuth()
@@ -29,14 +76,7 @@ export class AdminController {
   updateTenant(
     @Param('id') id: string,
     @CurrentUser() user: AuthUser,
-    @Body()
-    body: {
-      legalName?: string;
-      contractedNumbers?: number;
-      dueDate?: string;
-      customDiscountPct?: number;
-      planCode?: string;
-    },
+    @Body() body: AdminUpdateTenantDto,
   ) {
     return this.service.updateTenant(id, user.userId, body);
   }
@@ -45,9 +85,9 @@ export class AdminController {
   suspendTenant(
     @Param('id') id: string,
     @CurrentUser() user: AuthUser,
-    @Body() body: { reason: string },
+    @Body() body: SuspendTenantDto,
   ) {
-    return this.service.suspendTenantManual(id, user.userId, body.reason || 'Suspensão administrativa');
+    return this.service.suspendTenantManual(id, user.userId, body.reason);
   }
 
   @Post('tenants/:id/reactivate')
@@ -64,7 +104,7 @@ export class AdminController {
   manualPay(
     @Param('id') id: string,
     @CurrentUser() user: AuthUser,
-    @Body() body: { method?: PaymentMethod },
+    @Body() body: ManualPayDto,
   ) {
     return this.service.recordManualPayment(id, user.userId, body.method || PaymentMethod.PIX);
   }
@@ -75,13 +115,13 @@ export class AdminController {
   }
 
   @Get('audit-logs')
-  auditLogs() {
-    return this.service.listAuditLogs();
+  auditLogs(@Query('limit') limit?: string) {
+    return this.service.listAuditLogs(Math.min(500, Math.max(1, Number(limit) || 100)));
   }
 
   @Get('jobs')
-  jobs() {
-    return this.service.listJobExecutions();
+  jobs(@Query('limit') limit?: string) {
+    return this.service.listJobExecutions(Math.min(500, Math.max(1, Number(limit) || 100)));
   }
 
   @Get('settings')

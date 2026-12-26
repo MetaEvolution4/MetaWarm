@@ -10,7 +10,10 @@ import { AuthUser } from '../../common/decorators';
 
 @WebSocketGateway({
   cors: {
-    origin: '*',
+    origin: (process.env.CORS_ORIGINS || 'http://localhost:5173,http://localhost:8080')
+      .split(',')
+      .map((s) => s.trim()),
+    credentials: true,
   },
   namespace: '/realtime',
 })

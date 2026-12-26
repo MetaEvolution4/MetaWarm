@@ -40,6 +40,7 @@ services:
       NODE_ENV: production
       API_PORT: 3000
       RUN_WORKERS_INLINE: "false"
+      ENABLE_SWAGGER: ${ENABLE_SWAGGER:-false}
       DATABASE_URL: postgresql://${POSTGRES_USER:-metawarm}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-metawarm}
       REDIS_HOST: redis
       REDIS_PORT: 6379
@@ -51,16 +52,19 @@ services:
       WHATSAPP_DEFAULT_PROVIDER: ${WHATSAPP_DEFAULT_PROVIDER:-META_CLOUD}
       META_WHATSAPP_ACCESS_TOKEN: ${META_WHATSAPP_ACCESS_TOKEN:-}
       META_WHATSAPP_VERIFY_TOKEN: ${META_WHATSAPP_VERIFY_TOKEN:-}
+      META_WHATSAPP_APP_SECRET: ${META_WHATSAPP_APP_SECRET:-}
       AI_PROVIDER: ${AI_PROVIDER:-GEMINI}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ASAAS_API_KEY: ${ASAAS_API_KEY:-}
       ASAAS_BASE_URL: ${ASAAS_BASE_URL:-https://api.asaas.com/v3}
-      ASAAS_WEBHOOK_TOKEN: ${ASAAS_WEBHOOK_TOKEN:-}
+      ASAAS_WEBHOOK_TOKEN: ${ASAAS_WEBHOOK_TOKEN:?Set ASAAS_WEBHOOK_TOKEN}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
+    volumes:
+      - metawarm_baileys_sessions:/app/baileys_sessions
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health || exit 1"]
       interval: 10s
@@ -107,3 +111,4 @@ services:
 volumes:
   metawarm_pgdata:
   metawarm_redisdata:
+  metawarm_baileys_sessions:

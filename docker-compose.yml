@@ -52,6 +52,8 @@ services:
       RUN_WORKERS_INLINE: "false"
     ports:
       - "${API_PORT:-3000}:3000"
+    volumes:
+      - metawarm_baileys_sessions:/app/baileys_sessions
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health || exit 1"]
       interval: 10s
@@ -93,3 +95,4 @@ services:
 volumes:
   metawarm_pgdata:
   metawarm_redisdata:
+  metawarm_baileys_sessions:

@@ -37,6 +37,7 @@ import {
 } from '@metawarm/shared';
 import { DatabaseService } from '../../common/database.service';
 import { CryptoService } from '../../common/crypto.service';
+import { RedisService } from '../../common/redis.service';
 import { AuditService } from '../../common/audit.service';
 import { AuthUser } from '../../common/decorators';
 import { WhatsAppProviderRegistry } from '../providers/whatsapp-providers.service';
@@ -50,6 +51,7 @@ export class PhonesService {
   constructor(
     private readonly database: DatabaseService,
     private readonly cryptoService: CryptoService,
+    private readonly redis: RedisService,
     private readonly auditService: AuditService,
     private readonly providerRegistry: WhatsAppProviderRegistry,
     private readonly baileysProvider: BaileysWhatsAppProvider,
@@ -107,6 +109,26 @@ export class PhonesService {
   async create(user: AuthUser, dto: CreatePhoneDto, ipAddress?: string) {
     const tenantId = user.tenantId;
     if (!tenantId) throw new ForbiddenException('Operação exclusiva para contas de cliente');
+
+    const lockKey = `phone:create:${tenantId}`;
+    const locked = await this.redis.acquireLock(lockKey, 10);
+    if (!locked) {
+      throw new ConflictException('Outra operação de cadastro está em andamento. Tente novamente.');
+    }
+
+    try {
+      return await this.createPhoneInternal(user, tenantId, dto, ipAddress);
+    } finally {
+      await this.redis.releaseLock(lockKey);
+    }
+  }
+
+  private async createPhoneInternal(
+    user: AuthUser,
+    tenantId: string,
+    dto: CreatePhoneDto,
+    ipAddress?: string,
+  ) {
 
     const [tenant] = await this.database.db
       .select()

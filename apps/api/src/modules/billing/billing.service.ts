@@ -357,6 +357,7 @@ export class BillingService {
    */
   async confirmInvoicePayment(params: {
     invoiceId: string;
+    expectedTenantId?: string;
     gatewayPaymentId?: string;
     amount?: number;
     method?: PaymentMethod;
@@ -366,7 +367,11 @@ export class BillingService {
     const [invoice] = await this.database.db
       .select()
       .from(invoices)
-      .where(eq(invoices.id, params.invoiceId))
+      .where(
+        params.expectedTenantId
+          ? and(eq(invoices.id, params.invoiceId), eq(invoices.tenantId, params.expectedTenantId))
+          : eq(invoices.id, params.invoiceId),
+      )
       .limit(1);
     if (!invoice) throw new NotFoundException('Fatura não encontrada');
 

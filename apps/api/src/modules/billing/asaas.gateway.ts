@@ -137,6 +137,10 @@ export class AsaasGatewayService {
 
   validateWebhookToken(tokenHeader?: string): boolean {
     const expected = process.env.ASAAS_WEBHOOK_TOKEN || 'metawarm_asaas_webhook_secret';
-    return Boolean(tokenHeader && tokenHeader === expected);
+    if (!tokenHeader) return false;
+    const a = Buffer.from(tokenHeader, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
   }
 }

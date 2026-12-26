@@ -1,8 +1,35 @@
-import { Body, Controller, Get, Headers, Param, Post } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, ForbiddenException, Get, Headers, Param, Post } from '@nestjs/common';
+import { ApiBearerAuth, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { IsEnum, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 import { PaymentMethod } from '@metawarm/shared';
 import { AuthUser, CurrentUser, Public } from '../../common/decorators';
 import { BillingService } from './billing.service';
+
+export class GenerateInvoiceDto {
+  @ApiPropertyOptional({ enum: PaymentMethod, default: PaymentMethod.PIX })
+  @IsOptional()
+  @IsEnum(PaymentMethod)
+  method?: PaymentMethod;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  couponCode?: string;
+}
+
+export class ChangeSubscriptionDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  planCode?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(50000)
+  quantityNumbers?: number;
+}
 
 @ApiTags('Billing')
 @Controller('billing')
@@ -23,10 +50,7 @@ export class BillingController {
 
   @ApiBearerAuth()
   @Post('invoices/generate')
-  generateInvoice(
-    @CurrentUser() user: AuthUser,
-    @Body() body: { method?: PaymentMethod; couponCode?: string },
-  ) {
+  generateInvoice(@CurrentUser() user: AuthUser, @Body() body: GenerateInvoiceDto) {
     return this.service.generateInvoiceForTenant(
       user.tenantId!,
       body.method || PaymentMethod.PIX,
@@ -36,10 +60,7 @@ export class BillingController {
 
   @ApiBearerAuth()
   @Post('subscription/change')
-  changeSubscription(
-    @CurrentUser() user: AuthUser,
-    @Body() body: { planCode?: string; quantityNumbers?: number },
-  ) {
+  changeSubscription(@CurrentUser() user: AuthUser, @Body() body: ChangeSubscriptionDto) {
     return this.service.changePlanOrQuantity(user.tenantId!, {
       ...body,
       actorUserId: user.userId,
@@ -49,8 +70,14 @@ export class BillingController {
   @ApiBearerAuth()
   @Post('invoices/:id/sandbox-pay')
   sandboxPay(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new ForbiddenException(
+        'Pagamento sandbox desabilitado em ambiente de produção. Utilize o gateway oficial.',
+      );
+    }
     return this.service.confirmInvoicePayment({
       invoiceId: id,
+      expectedTenantId: user.tenantId!,
       isManual: false,
       recordedByUserId: user.userId,
     });

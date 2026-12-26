@@ -1,17 +1,26 @@
 # MetaWarm — Plataforma SaaS de Gerenciamento, Conectividade e Testes WhatsApp
 
-Plataforma SaaS multiempresa para gerenciamento de números WhatsApp, monitoramento contínuo de conexões, testes técnicos em rede compartilhada autorizada com resposta automática por IA (Seção 23), controle financeiro recorrente com gateway Asaas e painel administrativo geral.
+Plataforma SaaS multiempresa para gerenciamento de números WhatsApp (Meta Cloud API Oficial, Baileys v7 QR Code e Sandbox de Testes), monitoramento contínuo de conexões, testes técnicos em rede compartilhada autorizada com resposta automática por IA (Seção 23), controle financeiro recorrente com gateway Asaas e painel administrativo geral.
 
 ## Stack Tecnológica
 - **Frontend:** React 19 + TypeScript + Vite + Tailwind CSS + Recharts + Socket.IO Client
-- **Backend:** NestJS + TypeScript + Swagger (`/api/docs`) + Socket.IO
-- **Banco de Dados & ORM:** PostgreSQL 16 + Drizzle ORM
-- **Filas & Cache:** Redis 7 + BullMQ (workers escaláveis)
+- **Backend:** NestJS + TypeScript + Swagger (`/api/docs`, desabilitado em produção por padrão) + Socket.IO
+- **Banco de Dados & ORM:** PostgreSQL 16 + Drizzle ORM (29 tabelas, isolamento por `tenant_id`)
+- **Filas & Cache:** Redis 7 + BullMQ (workers independentes e escaláveis)
 - **Infraestrutura:** Docker + Docker Compose (pronto para VPS com Coolify)
 
-## Execução Local Rápida
+## Documentação Operacional e de Produção
+- [DEPLOY.md](./DEPLOY.md) — Guia completo de implantação em VPS/Coolify, variáveis, SSL e webhooks.
+- [AUDITORIA_PRODUCAO.md](./AUDITORIA_PRODUCAO.md) — Relatório completo da auditoria de segurança, código, banco e testes.
+- [CHECKLIST_PRODUCAO.md](./CHECKLIST_PRODUCAO.md) — Checklist obrigatório pré-publicação.
+- [BACKUP_RESTORE.md](./BACKUP_RESTORE.md) — Estratégia de backup automatizado e recuperação de desastres.
+- [ROLLBACK.md](./ROLLBACK.md) — Procedimento de reversão de versões.
+- [CHANGELOG.md](./CHANGELOG.md) — Histórico de alterações e correções.
+- [docs/architecture_and_modules.md](./docs/architecture_and_modules.md) — Arquitetura detalhada, módulos e máquina de estados.
+- [docs/database_and_flows.md](./docs/database_and_flows.md) — Diagrama ER, mapa de telas e fluxo financeiro.
 
-1. Copie `.env.example` para `.env` e ajuste as chaves desejadas:
+## Execução Local Rápida
+1. Copie `.env.example` para `.env`:
    ```bash
    cp .env.example .env
    ```
@@ -19,32 +28,24 @@ Plataforma SaaS multiempresa para gerenciamento de números WhatsApp, monitorame
    ```bash
    docker compose up -d postgres redis
    ```
-3. Instale dependências, aplique o schema e execute o seed inicial (roles, planos, cenários e Super Admin):
+3. Instale dependências, aplique migrations e execute o seed base:
    ```bash
    npm install --legacy-peer-deps
-   npm run db:push
+   npm run db:migrate
    npm run db:seed
    ```
-4. Inicie API + Frontend:
+4. Compile e inicie API + Frontend:
    ```bash
+   npm run build
    npm run dev:api
    npm run dev:web
    ```
    - Painel Web: `http://localhost:5173`
    - API REST: `http://localhost:3000/api`
-   - Swagger: `http://localhost:3000/api/docs`
+   - Swagger (apenas dev): `http://localhost:3000/api/docs`
 
-## Testes Automatizados (Unidade, Integração, Isolamento Multiempresa e Auto-Resposta)
+## Testes Automatizados
 ```bash
 npm test
 ```
-
-## Implantação em VPS com Coolify
-1. No Coolify, crie um novo serviço do tipo **Docker Compose** apontando para o repositório Git e selecionando `docker-compose.coolify.yml`.
-2. Preencha as variáveis de ambiente obrigatórias (`POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `ENCRYPTION_KEY`, `CORS_ORIGINS`, credenciais Meta Cloud API, Asaas e Gemini/OpenAI).
-3. Aponte seu domínio para o serviço `web` (o Nginx interno faz proxy transparente de `/api` e `/socket.io` para o serviço `api`).
-4. Após o primeiro deploy, execute uma única vez no container `api`:
-   ```bash
-   npm run db:push && npm run db:seed
-   ```
-5. Para backup automatizado do PostgreSQL, agende `docker/backup-postgres.sh` via cron na VPS.
+Executa testes unitários, integração end-to-end, isolamento multiempresa, RBAC, IDOR, verificação HMAC-SHA256, idempotência de webhooks, auto-resposta obrigatória da Seção 23 e concorrência de cota.

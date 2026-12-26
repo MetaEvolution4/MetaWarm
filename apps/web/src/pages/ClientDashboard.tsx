@@ -89,6 +89,7 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
   const [couponCode, setCouponCode] = useState('');
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [qrByPhone, setQrByPhone] = useState<Record<string, string | null>>({});
+  const [busyKey, setBusyKey] = useState<string | null>(null);
 
   const notifyUser = (text: string, type: 'ok' | 'err' = 'ok') => {
     setToast({ text, type });
@@ -175,6 +176,8 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
   };
 
   const toggleMasterNetwork = async () => {
+    if (busyKey) return;
+    setBusyKey('master');
     try {
       const next = !kpi?.networkMasterEnabled;
       await apiFetch('/phones/network/master', {
@@ -185,6 +188,8 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
       loadCore();
     } catch (err) {
       notifyUser((err as Error).message, 'err');
+    } finally {
+      setBusyKey(null);
     }
   };
 
@@ -221,6 +226,8 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
   };
 
   const phoneAction = async (id: string, action: 'connect' | 'disconnect' | 'reconnect') => {
+    if (busyKey) return;
+    setBusyKey(`${id}:${action}`);
     try {
       const res = await apiFetch(`/phones/${id}/${action}`, { method: 'POST' });
       if (res?.awaitingQrScan) {
@@ -235,6 +242,8 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
       loadCore();
     } catch (err) {
       notifyUser((err as Error).message, 'err');
+    } finally {
+      setBusyKey(null);
     }
   };
 

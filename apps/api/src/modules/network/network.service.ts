@@ -220,6 +220,72 @@ export class NetworkService {
       .where(eq(conversationScenarios.isActive, true));
   }
 
+  /**
+   * Processes verified Meta WhatsApp Cloud API webhook payloads.
+   * External private messages are ingested with isExternalPrivate=true and NEVER auto-replied.
+   */
+  async handleMetaCloudWebhook(payload: Record<string, any>): Promise<number> {
+    let processed = 0;
+    const entries = Array.isArray(payload?.entry) ? payload.entry : [];
+    for (const entry of entries) {
+      const changes = Array.isArray(entry?.changes) ? entry.changes : [];
+      for (const change of changes) {
+        const value = change?.value;
+        const phoneNumberId = value?.metadata?.phone_number_id;
+        const incomingList = Array.isArray(value?.messages) ? value.messages : [];
+        if (!phoneNumberId || incomingList.length === 0) continue;
+
+        const [recipient] = await this.database.db
+          .select()
+          .from(phoneAccounts)
+          .where(eq(phoneAccounts.providerPhoneNumberId, String(phoneNumberId)))
+          .limit(1);
+        if (!recipient) continue;
+
+        for (const msg of incomingList) {
+          const senderDigits = String(msg?.from || '').replace(/\D/g, '');
+          const body = msg?.text?.body || msg?.caption || '';
+          if (!senderDigits || !body) continue;
+
+          const senderE164 = `+${senderDigits}`;
+          const [senderPhone] = await this.database.db
+            .select()
+            .from(phoneAccounts)
+            .where(eq(phoneAccounts.phoneE164, senderE164))
+            .limit(1);
+
+          let activeSessionId: string | null = null;
+          if (senderPhone) {
+            const sessions = await this.database.db
+              .select()
+              .from(testSessions)
+              .where(
+                and(
+                  eq(testSessions.status, 'ACTIVE'),
+                  sql`((${testSessions.initiatorPhoneId} = ${senderPhone.id} AND ${testSessions.responderPhoneId} = ${recipient.id}) OR (${testSessions.initiatorPhoneId} = ${recipient.id} AND ${testSessions.responderPhoneId} = ${senderPhone.id}))`,
+                ),
+              )
+              .orderBy(desc(testSessions.startedAt))
+              .limit(1);
+            activeSessionId = sessions[0]?.id ?? null;
+          }
+
+          await this.ingestInboundMessage({
+            recipientPhoneId: recipient.id,
+            senderPhoneId: senderPhone?.id ?? null,
+            senderPhoneE164: senderE164,
+            testSessionId: activeSessionId,
+            providerMessageId: `meta_in_${recipient.id.slice(0, 8)}_${msg.id || Date.now()}`,
+            body,
+            isExternalPrivate: !activeSessionId,
+          });
+          processed++;
+        }
+      }
+    }
+    return processed;
+  }
+
   private async getOperationalLimits() {
     const [setting] = await this.database.db
       .select()

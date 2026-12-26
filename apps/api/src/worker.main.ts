@@ -1,4 +1,7 @@
-import 'dotenv/config';
+import * as dotenv from 'dotenv';
+import * as path from 'path';
+dotenv.config({ path: path.resolve(process.cwd(), '.env') });
+dotenv.config({ path: path.resolve(process.cwd(), '../../.env') });
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { Module } from '@nestjs/common';
@@ -6,6 +9,7 @@ import { ConfigModule } from '@nestjs/config';
 import { BullModule } from '@nestjs/bullmq';
 import { ScheduleModule } from '@nestjs/schedule';
 import { CommonModule } from './common/common.module';
+import { validateProductionEnv } from './common/env-validator';
 import { RealtimeModule } from './modules/realtime/realtime.module';
 import { ProvidersModule } from './modules/providers/providers.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
@@ -36,7 +40,9 @@ import { AutoReplyProcessor } from './modules/network/auto-reply.processor';
 class WorkerAppModule {}
 
 async function bootstrapWorker() {
-  await NestFactory.createApplicationContext(WorkerAppModule);
+  validateProductionEnv();
+  const app = await NestFactory.createApplicationContext(WorkerAppModule);
+  app.enableShutdownHooks();
   console.log('[MetaWarm Worker] Standalone BullMQ & Cron Worker started.');
 }
 
