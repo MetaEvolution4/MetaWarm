@@ -39,7 +39,7 @@ services:
     environment:
       NODE_ENV: production
       API_PORT: 3000
-      RUN_WORKERS_INLINE: "false"
+      RUN_WORKERS_INLINE: "true"
       ENABLE_SWAGGER: ${ENABLE_SWAGGER:-false}
       DATABASE_URL: postgresql://${POSTGRES_USER:-metawarm}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-metawarm}
       REDIS_HOST: redis
@@ -63,6 +63,8 @@ services:
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
+      INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:-admin@metawarm.com.br}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
     volumes:
       - metawarm_baileys_sessions:/app/baileys_sessions
     healthcheck:
@@ -70,33 +72,6 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-
-  worker:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.api
-    restart: unless-stopped
-    command: ["node", "apps/api/dist/worker.main.js"]
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    environment:
-      NODE_ENV: production
-      DATABASE_URL: postgresql://${POSTGRES_USER:-metawarm}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-metawarm}
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
-      REDIS_PASSWORD: ${REDIS_PASSWORD}
-      ENCRYPTION_KEY: ${ENCRYPTION_KEY}
-      AI_PROVIDER: ${AI_PROVIDER:-GEMINI}
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      ASAAS_API_KEY: ${ASAAS_API_KEY:-}
-      ASAAS_BASE_URL: ${ASAAS_BASE_URL:-https://api.asaas.com/v3}
-      SMTP_HOST: ${SMTP_HOST:-}
-      SMTP_USER: ${SMTP_USER:-}
-      SMTP_PASS: ${SMTP_PASS:-}
 
   web:
     build:

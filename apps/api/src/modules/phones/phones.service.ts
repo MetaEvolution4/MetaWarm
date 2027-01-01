@@ -60,7 +60,11 @@ export class PhonesService {
   ) {}
 
   private normalizePhone(phone: string): string {
-    const digits = phone.replace(/\D/g, '');
+    let digits = phone.replace(/\D/g, '');
+    // Auto-prepend Brazil DDI 55 when user omits country code (10 or 11 digits)
+    if (digits.length === 10 || digits.length === 11) {
+      digits = `55${digits}`;
+    }
     return `+${digits}`;
   }
 

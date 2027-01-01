@@ -437,7 +437,11 @@ export class BaileysWhatsAppProvider implements IWhatsAppProvider, OnModuleInit,
       };
     }
 
-    const toDigits = input.toPhoneE164.replace(/\D/g, '');
+    let toDigits = input.toPhoneE164.replace(/\D/g, '');
+    // Auto-prepend Brazil country code 55 if user registered 10/11-digit DDD+phone without 55
+    if (toDigits.length === 10 || toDigits.length === 11) {
+      toDigits = `55${toDigits}`;
+    }
     const candidates = [toDigits];
     if (toDigits.startsWith('55') && toDigits.length === 13 && toDigits[4] === '9') {
       candidates.push(toDigits.slice(0, 4) + toDigits.slice(5));
